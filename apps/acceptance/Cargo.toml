@@ -19,8 +19,11 @@ bevy.workspace = true
 bevy_enhanced_input.workspace = true
 bevy_framepace.workspace = true
 avian3d.workspace = true
-bevy_kira_audio.workspace = true
+bevy_seedling.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 bevy-acceptance-test = { git = "https://github.com/fedoraiver/bevy-acceptance-test.git", branch = "master", optional = true }
+
+[dev-dependencies]
+symphonium.workspace = true
