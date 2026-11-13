@@ -10,15 +10,7 @@ pub(super) fn sync_mouse_capture(
     keys: Res<ButtonInput<KeyCode>>,
     mut focus_events: MessageReader<WindowFocused>,
     mut windows: Query<(Entity, &Window, &mut CursorOptions), With<PrimaryWindow>>,
-    controllers: Query<
-        (
-            Entity,
-            Option<&ControlsCharacter>,
-            Option<&ControlsCamera>,
-            &ContextActivity<GameplayContext>,
-        ),
-        With<GameplayContext>,
-    >,
+    controllers: Query<CaptureController, With<GameplayContext>>,
     characters: Query<(), With<Character>>,
     mut cameras: Query<
         (Entity, Option<&CameraTarget>, &mut MouseLookState),
@@ -43,10 +35,10 @@ pub(super) fn sync_mouse_capture(
             state.active = false;
             state.skip_motion = true;
         }
-        for (controller, _, _, activity) in &controllers {
-            if **activity {
+        for controller in &controllers {
+            if **controller.activity {
                 commands
-                    .entity(controller)
+                    .entity(controller.entity)
                     .insert(ContextActivity::<GameplayContext>::INACTIVE);
             }
         }
@@ -63,14 +55,14 @@ pub(super) fn sync_mouse_capture(
         let character = target.map(|target| target.character);
         let available = character.is_some_and(|character| {
             characters.contains(character)
-                && controllers
-                    .iter()
-                    .any(|(_, controlled_character, controlled_camera, _)| {
-                        controlled_character
-                            .is_some_and(|controlled| controlled.character == character)
-                            && controlled_camera
-                                .is_some_and(|controlled| controlled.camera == camera)
-                    })
+                && controllers.iter().any(|controller| {
+                    controller
+                        .character
+                        .is_some_and(|controlled| controlled.character == character)
+                        && controller
+                            .camera
+                            .is_some_and(|controlled| controlled.camera == camera)
+                })
         });
         if !available && (!state.initialized || state.target_available) {
             warn!(target: "demo::camera", ?camera, ?character,
@@ -134,24 +126,24 @@ pub(super) fn sync_mouse_capture(
             input.events.push(egui::Event::PointerGone);
         }
     }
-    for (controller, character, controlled_camera, activity) in &controllers {
-        let after =
-            character
-                .zip(controlled_camera)
-                .is_some_and(|(character, controlled_camera)| {
-                    cameras
-                        .get(controlled_camera.camera)
-                        .is_ok_and(|(_, target, state)| {
-                            target.is_some_and(|target| target.character == character.character)
-                                && state.active
-                        })
-                });
-        if **activity != after {
+    for controller in &controllers {
+        let after = controller.character.zip(controller.camera).is_some_and(
+            |(character, controlled_camera)| {
+                cameras
+                    .get(controlled_camera.camera)
+                    .is_ok_and(|(_, target, state)| {
+                        target.is_some_and(|target| target.character == character.character)
+                            && state.active
+                    })
+            },
+        );
+        if **controller.activity != after {
             commands
-                .entity(controller)
+                .entity(controller.entity)
                 .insert(ContextActivity::<GameplayContext>::new(after));
-            info!(target: "demo::input", ?controller, character = ?character.map(|controlled| controlled.character),
-                before = **activity, after, reason = if after { "gameplay_input_resumed" }
+            info!(target: "demo::input", controller = ?controller.entity,
+                character = ?controller.character.map(|controlled| controlled.character),
+                before = **controller.activity, after, reason = if after { "gameplay_input_resumed" }
                     else if !window.focused || lost_focus { "window_focus_lost" }
                     else if !running { "menu_open" }
                     else { "capture_inactive" }, "Gameplay input context activity changed");

@@ -6,6 +6,8 @@
 
 ## 接地、移动与跳跃
 
+接地、移动与跳跃通过各自的具名 `QueryData` 声明访问权限。移动和跳跃查询嵌套 Avian 的 `Forces`，由 Avian 处理施力和冲量。
+
 Avian 在默认固定调度中处理重力、速度积分与碰撞。接地通过脚底球体 shape cast 和地面法线判断，探测按角色的真实碰撞层过滤支撑物，持握箱不会作为角色支撑面；跳跃请求只在接地时施加一次向上冲量，侧面碰墙不能充当地面。移动轴先限制长度再转换为水平目标速度，通过力加速或减速，空中操控力度低于接地时；碰撞与外力可以改变实际速度，斜向输入不会提高目标速度。
 
 `CharacterPlugin` 在 `OnEnter(AppState::MainMenu)` 和 `OnEnter(AppState::Paused)` 清空 `CharacterIntent`。
