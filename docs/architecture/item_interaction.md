@@ -8,6 +8,8 @@
 
 ## 固定模拟与显示
 
+拾取和持握同步通过具名 `QueryData` 声明各自的读写权限。释放路径复用身体运动状态的只读查询。
+
 固定模拟通过人物 Avian `Position`、安全朝向与箱体局部 `ColliderTransform` 求解同一刚体。人物保留 `TranslationInterpolation`，持握箱暂停独立插值；显示链从人物本帧 `Transform` 与 `HeldAttachment.local_pose` 派生箱根姿态，`HeldTarget` 则按 `CarryGrip` 更新目标，两者在对齐期间可不同。
 
 物理回写后同步真实箱体姿态，`PostUpdate` 再传播模型的 `GlobalTransform`。零固定步帧也同步安全朝向与呈现，不额外积分平移或消费拿放请求。

@@ -4,6 +4,7 @@ use super::{
     HeldAttachment, HeldBy, HeldCollider, HeldCollisionProxy, HeldTarget, HoldingItems,
     ItemCollider, Pickable,
     components::{CarryBaseMass, ResumeInterpolation},
+    queries::HeldItemForRelease,
 };
 use crate::{character::Character, physics::item_collision_layers};
 use avian3d::prelude::*;
@@ -123,32 +124,18 @@ pub(super) fn cleanup_orphaned_colliders(
 pub(super) fn release_orphaned_items(
     mut commands: Commands,
     holders: Query<(), With<Character>>,
-    items: Query<
-        (
-            Entity,
-            Option<&HeldBy>,
-            Option<&HeldAttachment>,
-            Option<&ItemCollider>,
-            &Position,
-            &Rotation,
-            &Transform,
-            &LinearVelocity,
-            &AngularVelocity,
-        ),
-        Or<(With<HeldTarget>, With<HeldAttachment>)>,
-    >,
+    items: Query<HeldItemForRelease, Or<(With<HeldTarget>, With<HeldAttachment>)>>,
     proxies: Query<(&HeldCollider, Option<&ColliderOf>), With<HeldCollisionProxy>>,
 ) {
-    for (item, held_by, attachment, collider, position, rotation, transform, velocity, angular) in
-        &items
-    {
-        let reason = match held_by {
+    for item in &items {
+        let reason = match item.held_by {
             Some(held_by) if holders.contains(held_by.get()) => {
-                let proxy = collider
+                let proxy = item
+                    .collider
                     .and_then(ItemCollider::get)
                     .and_then(|proxy| proxies.get(proxy).ok());
-                if let (Some(attachment), Some((relation, body))) = (attachment, proxy)
-                    && relation.get() == item
+                if let (Some(attachment), Some((relation, body))) = (item.attachment, proxy)
+                    && relation.get() == item.entity
                     && (attachment.pending || body.is_some_and(|body| body.body == held_by.get()))
                 {
                     continue;
@@ -158,14 +145,15 @@ pub(super) fn release_orphaned_items(
             Some(_) => "holder_missing",
             None => "holding_relation_removed",
         };
+        let body = item.body;
         release_item(
             &mut commands,
-            item,
-            Transform::from_translation(position.0)
-                .with_rotation(rotation.0)
-                .with_scale(transform.scale),
-            velocity.0,
-            angular.0,
+            item.entity,
+            Transform::from_translation(body.position.0)
+                .with_rotation(body.rotation.0)
+                .with_scale(body.transform.scale),
+            body.velocity.0,
+            body.angular_velocity.0,
             reason,
         );
     }

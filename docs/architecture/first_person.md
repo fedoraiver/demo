@@ -10,6 +10,8 @@
 
 `FirstPersonPlugin` 使用显式安装的 `bevy_enhanced_input` 注册 `MoveAction`、`LookAction`、`JumpAction` 和 `InteractAction`。设备绑定位于控制者的 `GameplayContext`，Observer 从事件的 `context` 查到对应控制目标，再写入目标状态。
 
+同时读取角色和相机关联的系统使用具名 `QueryData`。捕获查询允许任一关联缺失，以便在控制链失效时停用玩法输入。
+
 移动、跳跃和交互沿下面的路径进入固定模拟：
 
 ```text
