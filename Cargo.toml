@@ -11,15 +11,22 @@ bevy = { version = "0.20.1", features = ["bevy_settings"] }
 bevy_enhanced_input = "0.27.0"
 bevy_framepace = { version = "0.23.0", default-features = false }
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32"] }
-bevy_kira_audio = { version = "=0.27.1", default-features = false, features = ["ogg", "wav"] }
+# Bevy 0.20 的兼容实现固定到已审阅提交；发布兼容版后可移回 crates.io。
+bevy_seedling = { git = "https://github.com/eswartz/bevy_seedling-fork.git", rev = "56e710c04b818189ae064c918150e1ed7a4d44be", default-features = false, features = ["cpal", "ogg", "wav", "reflect", "entity_names"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 uuid = { version = "1.26.1", features = ["v4"] }
+# 与 Seedling 资源加载器使用同一解码器，无窗口验证正式素材。
+symphonium = { version = "0.13.0", default-features = false, features = ["ogg", "vorbis", "wav", "pcm"] }
 raw-window-handle = "0.6.2"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSResponder", "NSWindow", "NSView", "NSScreen"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Gdi"] }
+
+[patch.crates-io]
+# Seedling 的 Bevy 0.20 分支依赖尚未发布的 Firewheel 0.15。
+firewheel = { git = "https://github.com/eswartz/Firewheel-fork.git", rev = "0d0e2e33df126a9dc91d815db4c632c8bffa72c1" }
 
 [profile.dev]
 opt-level = 1
