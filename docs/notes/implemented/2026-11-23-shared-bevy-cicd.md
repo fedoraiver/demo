@@ -18,7 +18,7 @@ Status: implemented
 
 四处工作流引用均跟踪共享仓库的 `main`。新触发的运行解析上游当前版本，上游更新无需修改调用方的引用。
 
-[普通游戏库](../../../apps/game/src/lib.rs)提供应用构造函数，导出期间由应用持有日志守卫。[独立调度导出程序](2026-11-22-independent-apps.md)及其依赖已移除。[临时测试工作区隔离](2026-11-23-isolate-rule-test-workspaces.md)随规则测试移交共享仓库。
+[普通游戏库](../../../apps/game/src/lib.rs)通过 `build_app() -> App` 初始化会话日志和装配插件，日志初始化失败时 panic。架构导出期间由应用持有日志守卫。[普通游戏入口](../../../apps/game/src/main.rs)运行前取出守卫，在释放应用后记录并刷新退出日志。[独立调度导出程序](2026-11-22-independent-apps.md)及其依赖已移除。[临时测试工作区隔离](2026-11-23-isolate-rule-test-workspaces.md)随规则测试移交共享仓库。
 
 ## Alternatives considered
 
