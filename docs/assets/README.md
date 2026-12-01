@@ -6,3 +6,4 @@
 - [音效事件表](audio/events.md)：已接入事件的触发与去重合同。
 - [音频来源与处理记录](audio/ATTRIBUTION.md)：来源、许可和取得证据。
 - [菜单字体来源](ui/fonts/SOURCES.md)：字体来源和许可证副本。
+- [赫尔辛基街区来源](../../assets/maps/ATTRIBUTION.md) 记录地图数据、许可与离线处理。

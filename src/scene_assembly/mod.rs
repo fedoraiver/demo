@@ -1,7 +1,9 @@
-//! 用 BSN 装配纯色地面、玩家与可搬方块，所有会话实体返回主菜单时清理。
+//! 用 BSN 装配赫尔辛基街区、玩家与可搬方块，所有会话实体返回主菜单时清理。
 
-use avian3d::prelude::{Collider, RigidBody};
+mod helsinki;
+
 use bevy::prelude::*;
+use helsinki::{HelsinkiMap, prepare_helsinki};
 
 use crate::{
     character::{Character, CharacterIntent, CharacterMotion, character_body},
@@ -11,19 +13,19 @@ use crate::{
     },
     game_flow::AppState,
     item_interaction::{CarryGrip, Item, Pickable, item_body},
-    physics::world_collision_layers,
     settings::PrototypeConfig,
 };
 
-const GROUND_SIZE_M: f32 = 40.0;
-const GROUND_THICKNESS_M: f32 = 1.0;
 const PLAYER_SPAWN_LIFT_M: f32 = 0.03;
 
-/// 直接由几何体生成灰盒会话，不等待外部模型或地图加载。
+/// 准备本地地图网格，开始会话时装配街区和玩法实体。
 pub(crate) struct SceneAssemblyPlugin;
 
 impl Plugin for SceneAssemblyPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "acceptance-test")]
+        app.register_type::<helsinki::MapEdge>();
+
         app.init_resource::<PrototypeConfig>()
             .insert_resource(ClearColor(Color::srgb(0.12, 0.14, 0.17)))
             .insert_resource(GlobalAmbientLight {
@@ -33,7 +35,11 @@ impl Plugin for SceneAssemblyPlugin {
             })
             .add_systems(
                 Startup,
-                spawn_session.run_if(not(resource_exists::<State<AppState>>)),
+                (
+                    prepare_helsinki,
+                    spawn_session.run_if(not(resource_exists::<State<AppState>>)),
+                )
+                    .chain(),
             )
             // 仅新会话离开主菜单时生成；暂停恢复保留实体与现有物理状态。
             .add_systems(OnExit(AppState::MainMenu), spawn_session);
@@ -43,33 +49,11 @@ impl Plugin for SceneAssemblyPlugin {
 fn spawn_session(
     mut commands: Commands,
     config: Res<PrototypeConfig>,
+    map: Res<HelsinkiMap>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let ground_mesh = meshes.add(Cuboid::new(
-        GROUND_SIZE_M,
-        GROUND_THICKNESS_M,
-        GROUND_SIZE_M,
-    ));
-    let ground_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.32, 0.35, 0.39),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    let ground_transform =
-        Transform::from_xyz(0.0, config.ground_y - GROUND_THICKNESS_M * 0.5, 0.0);
-    let ground = commands
-        .spawn_scene(bsn! {
-            Name("Greybox ground")
-            DespawnOnEnter::<AppState>(AppState::MainMenu)
-            Mesh3d(ground_mesh)
-            MeshMaterial3d::<StandardMaterial>(ground_material)
-            ground_transform
-            RigidBody::Static
-            Collider::cuboid(GROUND_SIZE_M, GROUND_THICKNESS_M, GROUND_SIZE_M)
-            world_collision_layers()
-        })
-        .id();
+    let ground = map.spawn(&mut commands, config.ground_y);
 
     let player_position = Vec3::new(0.0, config.ground_y + PLAYER_SPAWN_LIFT_M, 2.0);
     let character = commands
@@ -149,7 +133,7 @@ fn spawn_session(
 
     let daylight = commands
         .spawn_scene(bsn! {
-            Name("Greybox daylight")
+            Name("Helsinki daylight")
             DespawnOnEnter::<AppState>(AppState::MainMenu)
             DirectionalLight { illuminance: 12_000.0, shadow_maps_enabled: true }
             Transform::from_xyz(6.0, 10.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y)
@@ -157,7 +141,7 @@ fn spawn_session(
         .id();
     info!(target: "demo::scene", ?ground, ?character, ?controller, ?camera, ?daylight,
         position = ?player_position, ground_y = config.ground_y,
-        reason = "session_started", "Greybox session spawned");
+        reason = "session_started", "Helsinki session spawned");
 }
 
 #[cfg(test)]

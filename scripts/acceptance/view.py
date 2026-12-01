@@ -1,6 +1,7 @@
-"""以主窗口的键鼠消息验证观察方向、移动和离开平地。"""
+"""以主窗口的键鼠消息验证观察方向、移动和街区边界。"""
 
 import math
+from time import monotonic
 
 from driver import TYPES, assert_that, run
 from gameplay import (
@@ -13,13 +14,16 @@ CASES = {
     "PHYS-02.relative_yaw_pitch": "单轴鼠标位移按当前灵敏度和纵轴配置改变视角及相机实际朝向。",
     "PHYS-02.pitch_limits": "两侧俯仰分别止于 +85° 和 -85°，确认重复输入被消费后仍在边界。",
     "VIEW-01.wasd": "W、A、S、D 产生对应移动意图及相对视线的水平位移，松键后停止。",
-    "VIEW-05.fall_and_restart": "从 BRP 准备的边缘内侧走出平地，下落后经菜单重开并恢复初始场景。",
+    "VIEW-05.edge_wall_and_restart": "持续向街区边缘移动时被挡在地形内，暂停后经菜单重开并恢复初始场景。",
 }
 
 ANGLE_TOLERANCE = 0.005
 PITCH_LIMIT_TOLERANCE = 0.001
 CAPTURE_POSITION_TOLERANCE_M = 0.05
-BELOW_FLOOR_MARGIN_M = 0.25
+EDGE_CONTACT_DISTANCE_M = 0.6
+EDGE_STOP_SPEED_MPS = 0.10
+EDGE_STOP_DRIFT_M = 0.05
+EDGE_HOLD_SECONDS = 0.25
 
 
 def yaw_matches(actual, expected):
@@ -94,14 +98,14 @@ def check_relative_look(game, character, camera, sensitivity, pitch_sign, eviden
     wait_for_standing(game, character)
     aim(game, camera, 0.0, 0.0, sensitivity, pitch_sign)
     observe_view(game, character, camera, evidence, "look-before",
-                 expected="默认平视下，地平线和至少一只灰盒箱体可见。",
+                 expected="默认平视下，城市场景和至少一只灰盒箱体可见。",
                  view={"yaw": 0.0, "pitch": 0.0})
     before = camera_sample(game, camera)
     evidence["motions"] = steps = []
     shots = (
-        ("look-horizontal", 0.16 / sensitivity, 0.0, "水平输入后，箱体在画面中向左移动，地平线高度保持。"),
+        ("look-horizontal", 0.16 / sensitivity, 0.0, "水平输入后，箱体在画面中向左移动，镜头俯仰保持。"),
         ("look-vertical", 0.0, 0.11 / sensitivity,
-         f"垂直输入后，地平线随相机俯仰向{'上' if pitch_sign > 0 else '下'}移动。"),
+         f"垂直输入后，远处景物随相机俯仰向{'上' if pitch_sign > 0 else '下'}移动。"),
     )
     for name, dx, dy, expected in shots:
         yaw = (before["view"]["yaw"] - dx * sensitivity) % math.tau
@@ -179,7 +183,7 @@ def check_wasd(game, character, camera, facing, evidence):
     }
     evidence.update(facing=facing, movement={})
     observe_view(game, character, camera, evidence, "wasd-before",
-                 expected="移动前，斜向平地中可见可用来比较位移的箱体。", view=facing["view"])
+                 expected="移动前，斜向观察场景时可用可见的箱体比较位移。", view=facing["view"])
     for key, (intent, (x_direction, z_direction)) in directions.items():
         start = motion(game, character)["position"]
         step = {"start": start, "expected_intent": intent, "expected_direction": [x_direction, z_direction]}
@@ -212,38 +216,34 @@ def check_wasd(game, character, camera, facing, evidence):
                          trigger={"key": key})
 
 
-def fall_from_edge(game, character, evidence, *, before_walk=None):
-    start = prepare_edge_start(game, character, evidence)["position"]
-    if before_walk is not None:
-        before_walk()
+def check_edge_wall(game, character, ground, evidence):
+    prepare_edge_start(game, character, ground, evidence)
+    boundary_z = evidence["fixture"]["edge"]["boundary_z"]
+    stopped_since = None
+    stopped_z = None
 
-    def below_ground():
-        current = motion(game, character)
-        evidence["last_position"] = current
-        _, height, z_position = current["position"]
-        if z_position > 20.0 and height <= start[1] - 0.5 and current["velocity"][1] < -0.5:
-            return current
+    def stays_blocked():
+        nonlocal stopped_since, stopped_z
+        current = motion(game, character, include_intent=True)
+        evidence["last_sample"] = current
+        z = current["position"][2]
+        assert_that(z <= boundary_z, f"角色越过街区边缘：Z = {z:.3f}，边缘 = {boundary_z:.3f}")
+        if (boundary_z - z > EDGE_CONTACT_DISTANCE_M or not current["grounded"]
+                or current["movement"] != [0, -1] or abs(current["velocity"][2]) >= EDGE_STOP_SPEED_MPS):
+            stopped_since = None
+            return None
+
+        now = monotonic()
+        if stopped_since is None or abs(z - stopped_z) > EDGE_STOP_DRIFT_M:
+            stopped_since = now
+            stopped_z = z
+            evidence["blocked_since"] = current
+        elif now - stopped_since >= EDGE_HOLD_SECONDS:
+            return {"sample": current, "duration_seconds": now - stopped_since}
         return None
 
     with game.hold_key("KeyS"):
-        evidence["fall"] = game.wait(below_ground, "走出地面边缘并下落", timeout=15)
-
-
-def pause_below_floor(game, character, camera, evidence):
-    floor_height = evidence["fixture"]["readback"]["position"][1]
-
-    def below_floor():
-        current = camera_sample(game, camera)
-        evidence["camera_during_fall"] = current
-        return current["translation"][1] < floor_height - BELOW_FLOOR_MARGIN_M
-
-    game.wait(below_floor, "实际镜头降到地面以下", timeout=5)
-    game.tap("Escape")
-    game.wait(lambda: state(game, "Paused"), "越出场景后仍可暂停")
-    observe_view(game, character, camera, evidence, "fall-paused",
-                 expected="暂停覆盖层下方可见平台侧面或边缘，镜头已经低于平台顶面。",
-                 view=evidence["facing"]["view"], app_state="Paused",
-                 trigger={"movement": "KeyS", "pause": "Escape"})
+        evidence["blocked"] = game.wait(stays_blocked, "持续按 S 时角色在边缘接地并停止向外移动", timeout=15)
 
 
 def exercise(game):
@@ -264,17 +264,16 @@ def exercise(game):
         facing = aim(game, camera, 0.6, 0.25, sensitivity, pitch_sign)
         check_wasd(game, character, camera, facing, evidence)
 
-    with game.case("VIEW-05.fall_and_restart") as evidence:
-        evidence["facing"] = aim(game, camera, 0.0, 0.0, sensitivity, pitch_sign)
-
-        def observe_edge():
-            observe_view(game, character, camera, evidence, "fall-edge",
-                         expected="角色在接地的场地边缘内侧面向场内，灰盒地面在视线下方。",
-                         view=evidence["facing"]["view"],
-                         trigger={"fixture": "world.insert_components"})
-
-        fall_from_edge(game, character, evidence, before_walk=observe_edge)
-        pause_below_floor(game, character, camera, evidence)
+    with game.case("VIEW-05.edge_wall_and_restart") as evidence:
+        aim(game, camera, 0.0, 0.0, sensitivity, pitch_sign)
+        check_edge_wall(game, character, original_scene["ground"][0], evidence)
+        wait_for_standing(game, character)
+        edge_view = aim(game, camera, math.pi / 2, 0.30, sensitivity, pitch_sign)["view"]
+        observe_view(game, character, camera, evidence, "edge-wall",
+                     expected="沿街区边缘看见地形与外部，边界处没有墙面遮挡。",
+                     view=edge_view, trigger={"movement": "KeyS"})
+        game.tap("Escape")
+        game.wait(lambda: state(game, "Paused"), "碰到边界后仍可暂停")
         game.click("ReturnToMenu")
         game.wait(lambda: state(game, "MainMenu"), "回到主菜单")
         assert_that(not any(session_entities(game).values()), "离开后仍存在旧场景实体")
@@ -293,8 +292,8 @@ def exercise(game):
                     and abs(math.remainder(new_view["yaw"], math.tau)) < 0.001,
                     "重开场景没有恢复角色出生位置、方块布局和初始镜头")
         wait_for_standing(game, new_character)
-        observe_view(game, new_character, new_camera, evidence, "fall-restarted",
-                     expected="重回默认出生视角，地平线和灰盒箱体恢复，暂停覆盖层消失。",
+        observe_view(game, new_character, new_camera, evidence, "edge-restarted",
+                     expected="重回默认出生视角，城市场景和灰盒箱体恢复，暂停覆盖层消失。",
                      view=new_view,
                      trigger={"actions": ["ReturnToMenu", "StartGame"]})
 

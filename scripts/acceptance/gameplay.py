@@ -5,6 +5,9 @@ import math
 from driver import TYPES, assert_that
 
 
+MAP_EDGE = "demo_acceptance::scene_assembly::helsinki::MapEdge"
+
+
 def entities(game, kind, *, strict=True):
     return [row["entity"] for row in game.query(with_=(TYPES[kind],), strict=strict)]
 
@@ -20,7 +23,7 @@ def session_entities(game, *, strict=True):
         "camera": entities(game, "first_person_camera", strict=strict),
         "ground": [
             row["entity"] for row in game.query(TYPES["name"])
-            if row["components"][TYPES["name"]] == "Greybox ground"
+            if row["components"][TYPES["name"]] == "Helsinki ground"
         ],
     }
 
@@ -90,12 +93,14 @@ def start_session(game):
     return scene
 
 
-def prepare_edge_start(game, character, evidence):
-    """将已停稳角色移到平地正 Z 边缘内侧，等物理状态和呈现位置同步。"""
-    fixture = {"method": "world.insert_components", "entity": character}
+def prepare_edge_start(game, character, ground, evidence):
+    """将已停稳角色移到地形正 Z 边缘内侧，等待在当地地表接地。"""
+    edge = game.get(ground, MAP_EDGE)[MAP_EDGE]
+    target = edge["start"]
+    fixture = {"method": "world.insert_components", "entity": character, "edge": edge}
     evidence["fixture"] = fixture
 
-    def settled(label, target=None):
+    def settled(label, at_edge=False):
         components = game.get(
             character, TYPES["character_motion"], TYPES["position"],
             TYPES["linear_velocity"], TYPES["transform"],
@@ -103,14 +108,16 @@ def prepare_edge_start(game, character, evidence):
         sample = _motion(components)
         sample["translation"] = components[TYPES["transform"]]["translation"]
         fixture[label] = sample
+        x, y, z = sample["position"]
+        # 传送点在地表上方，等角色确实落到当地地表后才开始行走。
+        reached_edge = math.hypot(x - target[0], z - target[2]) < 0.05 and y < target[1] - 0.05
         if (sample["grounded"] and math.hypot(*sample["velocity"]) < 0.10
                 and math.dist(sample["translation"], sample["position"]) < 0.05
-                and (target is None or math.dist(sample["position"], target) < 0.05)):
+                and (not at_edge or reached_edge)):
             return sample
         return None
 
-    before = game.wait(lambda: settled("before"), "角色接地并在场景内停稳")
-    target = [0.0, before["position"][1], 18.5]
+    game.wait(lambda: settled("before"), "角色接地并在场景内停稳")
     velocity = [0.0, 0.0, 0.0]
     fixture["target"] = {"position": target, "velocity": velocity}
     # 只设置物理初始条件，由固定模拟与插值更新接地和呈现位置。
@@ -118,4 +125,4 @@ def prepare_edge_start(game, character, evidence):
         "entity": character,
         "components": {TYPES["position"]: target, TYPES["linear_velocity"]: velocity},
     })
-    return game.wait(lambda: settled("readback", target), "角色在平地边缘内侧接地并停稳")
+    return game.wait(lambda: settled("readback", at_edge=True), "角色在地形边缘内侧接地并停稳")

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/acceptance"))
 
 import driver
+import gameplay
 from bevy_acceptance import brp, driver as acceptance_driver
 from settings_file import SettingsBackup
 import view
@@ -140,49 +141,70 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(repeats, [{"yaw": 0.13, "pitch": limit}, {"yaw": 0.10, "pitch": -limit}])
         self.assertEqual(game.get.call_count, 6)
 
-    def test_edge_walk_starts_after_fixture_is_presented_and_grounded(self):
-        def body(position, translation, *, grounded=True, velocity=(0, 0, 0)):
+    def test_edge_wall_requires_sustained_stop_with_movement_held(self):
+        def body(position, translation, *, grounded=True, velocity=(0, 0, 0), movement=(0, 0)):
             return {
                 driver.TYPES["character_motion"]: {"grounded": grounded},
                 driver.TYPES["position"]: position,
                 driver.TYPES["linear_velocity"]: list(velocity),
                 driver.TYPES["transform"]: {"translation": translation},
+                driver.TYPES["character_intent"]: {"movement": list(movement)},
             }
 
         start = [0, 0.03, 2]
-        target = [0, 0.03, 18.5]
-        fallen = [0, -0.6, 21]
+        target = [40, -3.25, 297]
+        landed = [40, -3.65, 297]
+        stopped = [40, -3.7, 299.68]
+        final = [40, -3.7, 299.684]
+        edge = {"start": target, "boundary_z": 300}
         game = Mock()
         game.wait.side_effect = self.poll
         game.get.side_effect = [
-            body(start, start), body(target, start), body(target, target, grounded=False),
-            body(target, target), body(fallen, fallen, grounded=False, velocity=(0, -3, 4)),
+            {gameplay.MAP_EDGE: edge}, body(start, start), body(target, target),
+            body(landed, target), body(landed, landed, grounded=False), body(landed, landed),
+            body(stopped, stopped, velocity=(0, 0, 1), movement=(0, -1)),
+            body(stopped, stopped, movement=(0, -1)),
+            body(stopped, stopped),
+            body(stopped, stopped, movement=(0, -1)),
+            body(final, final, movement=(0, -1)),
         ]
 
         evidence = {}
 
-        def observe_fixture():
-            self.assertEqual(game.get.call_count, 4)
-            self.assertEqual(evidence["fixture"]["readback"]["translation"], target)
-
-        before_walk = Mock(side_effect=observe_fixture)
-
         def hold_after_readback(_code):
-            self.assertEqual(game.get.call_count, 4)
-            before_walk.assert_called_once()
+            self.assertEqual(game.get.call_count, 6)
+            self.assertEqual(evidence["fixture"]["readback"]["translation"], landed)
             return nullcontext()
 
         game.hold_key.side_effect = hold_after_readback
-        view.fall_from_edge(game, 7, evidence, before_walk=before_walk)
+        with patch.object(view, "monotonic", side_effect=[4.0, 4.3, 4.62]):
+            view.check_edge_wall(game, 7, 9, evidence)
 
         game.call.assert_called_once_with("world.insert_components", {
             "entity": 7,
             "components": {driver.TYPES["position"]: target, driver.TYPES["linear_velocity"]: [0, 0, 0]},
         })
+        self.assertEqual(game.get.call_args_list[0], call(9, gameplay.MAP_EDGE))
         game.hold_key.assert_called_once_with("KeyS")
         self.assertEqual(evidence["fixture"]["before"]["position"], start)
-        self.assertEqual(evidence["fixture"]["readback"]["translation"], target)
-        self.assertEqual(evidence["fall"]["position"], fallen)
+        self.assertEqual(evidence["fixture"]["edge"], edge)
+        self.assertEqual(evidence["fixture"]["readback"]["translation"], landed)
+        self.assertEqual(evidence["blocked"]["sample"]["position"], final)
+        self.assertAlmostEqual(evidence["blocked"]["duration_seconds"], 0.32)
+
+    def test_edge_wall_rejects_crossing_even_when_character_stops(self):
+        game = Mock()
+        game.wait.side_effect = self.poll
+        game.hold_key.return_value = nullcontext()
+        outside = {"grounded": True, "movement": [0, -1],
+                   "position": [40, -3.7, 300.1], "velocity": [0, 0, 0]}
+        evidence = {"fixture": {"edge": {"boundary_z": 300}}}
+
+        with patch.object(view, "prepare_edge_start"), patch.object(view, "motion", return_value=outside):
+            with self.assertRaisesRegex(AssertionError, "角色越过街区边缘"):
+                view.check_edge_wall(game, 7, 9, evidence)
+
+        self.assertEqual(evidence["last_sample"], outside)
 
 
 class ScreenshotTests(unittest.TestCase):
