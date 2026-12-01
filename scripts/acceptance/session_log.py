@@ -87,7 +87,7 @@ def exercise(game):
         first_text, first_events = read_events(first_path)
         evidence.update(first_scene=first, second_scene=second, path=str(first_path))
 
-        assemblies = select(first_events, "demo::scene", "Helsinki session spawned")
+        assemblies = select(first_events, "demo::scene", "Shinjuku session spawned")
         cubes = select(first_events, "demo::scene", "Greybox cube spawned")
         evidence.update(assemblies=assemblies, cubes=cubes)
         assert_that(len(assemblies) == 2 and len(cubes) == 6, "两次场景装配的记录数量不符")

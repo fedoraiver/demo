@@ -2,7 +2,7 @@
 
 use bevy::{
     asset::HandleTemplate, input::InputSystems, picking::Pickable, prelude::*,
-    window::PrimaryWindow,
+    text::FontSourceTemplate, window::PrimaryWindow,
 };
 use bevy_enhanced_input::prelude::ContextActivity;
 
@@ -18,7 +18,8 @@ use super::{
     widgets::{heading, keycap, label},
 };
 
-const SCALE_BAR_LENGTH_M: f32 = 100.0;
+const SCALE_BAR_LENGTH_M: f32 = 1_000.0;
+const ATTRIBUTION_FONT: &str = "ui/fonts/map-attribution.ttf";
 const MAP_VIEWPORT_FRACTION: f32 = 0.72;
 const MAP_MAX_SIZE_PX: f32 = 720.0;
 const MAP_PANEL: Color = Color::srgb_u8(26, 38, 48);
@@ -69,6 +70,7 @@ fn toggle_map(
     keys: Res<ButtonInput<KeyCode>>,
     overview: Res<MapOverview>,
     theme: Res<UiTheme>,
+    assets: Res<AssetServer>,
     windows: Query<&Window, With<PrimaryWindow>>,
     controllers: Query<(&ControlsCharacter, &ContextActivity<GameplayContext>)>,
     roots: Query<Entity, With<MapOverlay>>,
@@ -86,7 +88,7 @@ fn toggle_map(
         if !controller.is_some_and(|(_, activity)| **activity) {
             return;
         }
-        commands.spawn_scene(map_scene(&theme, &overview));
+        commands.spawn_scene(map_scene(&theme, &overview, assets.load(ATTRIBUTION_FONT)));
     } else {
         for root in &roots {
             commands.entity(root).despawn();
@@ -137,20 +139,18 @@ fn sync_player_marker(
         .single()
         .ok()
         .and_then(|target| characters.get(target.character).ok())
-        .map(|pose| overview.project(pose.translation))
-        .filter(|position| position.is_finite());
-    let status = if let Some(position) = position {
+        .and_then(|pose| overview.project_player(pose.translation));
+    let status = if let Some((position, outside)) = position {
         // 幽灵可以飞出街区，保留边缘方向并显示出界状态。
-        let clamped = position.clamp(Vec2::ZERO, Vec2::ONE);
-        let offset = (percent(100.0 * clamped.x), percent(100.0 * clamped.y));
+        let offset = (percent(100.0 * position.x), percent(100.0 * position.y));
         if (marker.left, marker.top) != offset {
             (marker.left, marker.top) = offset;
         }
         visibility.set_if_neq(Visibility::Inherited);
-        if position == clamped {
-            PLAYER_LABEL
-        } else {
+        if outside {
             "You (outside map)"
+        } else {
+            PLAYER_LABEL
         }
     } else {
         visibility.set_if_neq(Visibility::Hidden);
@@ -161,7 +161,11 @@ fn sync_player_marker(
     }
 }
 
-fn map_scene(theme: &UiTheme, overview: &MapOverview) -> impl Scene + use<> {
+fn map_scene(
+    theme: &UiTheme,
+    overview: &MapOverview,
+    attribution_font: Handle<Font>,
+) -> impl Scene + use<> {
     let image = HandleTemplate::Handle(overview.image.clone());
     let scale_percent = 100.0 * SCALE_BAR_LENGTH_M / overview.width_m();
     let building_color = MapOverview::building_color();
@@ -177,7 +181,7 @@ fn map_scene(theme: &UiTheme, overview: &MapOverview) -> impl Scene + use<> {
         }
         BackgroundColor(Color::srgba(0.03, 0.07, 0.10, 0.52))
         Children [
-            Name("Helsinki map panel")
+            Name("Shinjuku map panel")
             Node {
                 flex_direction: FlexDirection::Column,
                 padding: px(14), row_gap: px(10), border: px(1),
@@ -189,7 +193,7 @@ fn map_scene(theme: &UiTheme, overview: &MapOverview) -> impl Scene + use<> {
                 Name("Map header")
                 Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center }
                 Children [
-                    @heading(theme, "HELSINKI MAP", 22.0, CREAM)
+                    @heading(theme, "SHINJUKU MAP", 22.0, CREAM)
                     --
                     Name("Map close shortcut")
                     Node { align_items: AlignItems::Center, column_gap: px(8) }
@@ -200,7 +204,7 @@ fn map_scene(theme: &UiTheme, overview: &MapOverview) -> impl Scene + use<> {
                     ]
                 ]
                 --
-                Name("Helsinki map image")
+                Name("Shinjuku map image")
                 MapCanvas
                 ImageNode { image }
                 Children [
@@ -220,7 +224,7 @@ fn map_scene(theme: &UiTheme, overview: &MapOverview) -> impl Scene + use<> {
                     }
                     BackgroundColor(MAP_PANEL)
                     Children [
-                        @label(theme, {format!("{SCALE_BAR_LENGTH_M:.0} m")}, 14.0, CREAM)
+                        @label(theme, "1 km", 14.0, CREAM)
                         Node { align_self: AlignSelf::Center }
                         --
                         Name("Map scale bar")
@@ -251,6 +255,15 @@ fn map_scene(theme: &UiTheme, overview: &MapOverview) -> impl Scene + use<> {
                     --
                     @label(theme, PLAYER_LABEL, 15.0, CREAM)
                     MapPlayerLabel
+                    --
+                    Name("Map data attribution")
+                    Text::new("PLATEAU | 国土地理院")
+                    TextFont {
+                        font: {FontSourceTemplate::Handle(attribution_font.into())},
+                        font_size: px(12),
+                    }
+                    TextColor(CREAM)
+                    Node { margin: UiRect::left(Val::Auto) }
                 ]
             ]
         ]

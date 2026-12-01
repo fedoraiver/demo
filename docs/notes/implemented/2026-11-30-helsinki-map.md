@@ -2,6 +2,10 @@
 
 Status: implemented
 
+Archived: 2026-12-01
+
+当前地图见[新宿区离线瓦片](2026-12-01-shinjuku-plateau.md)。
+
 边界方案见后续[街区空气墙](2026-11-30-helsinki-boundary.md)。
 
 ## Problem
@@ -14,7 +18,7 @@ Status: implemented
 
 ## Changes
 
-[场景装配](../../../src/scene_assembly/mod.rs)在启动时从内嵌资产构建可复用网格及碰撞体。游戏会话生成地图根、建筑和水面，返回主菜单时随根清理。陆地和建筑参与静态碰撞，水面使用纯色材质，只参与渲染。来源、授权、坐标和局部修改见[资源署名](../../../assets/maps/ATTRIBUTION.md)。
+场景装配在启动时从内嵌资产构建可复用网格及碰撞体。游戏会话生成地图根、建筑和水面，返回主菜单时随根清理。陆地和建筑参与静态碰撞，水面使用纯色材质，只参与渲染。原提交 `fe6a42f` 的地图资源署名记录其来源、许可和坐标。
 
 ## Alternatives considered
 

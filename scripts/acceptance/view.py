@@ -1,12 +1,13 @@
 """以主窗口的键鼠消息验证观察方向、移动和街区边界。"""
 
+import json
 import math
 from time import monotonic
 
-from driver import TYPES, assert_that, run
+from driver import ROOT, TYPES, assert_that, run
 from gameplay import (
     camera_sample, camera_view, look_relative, motion, position, prepare_edge_start,
-    session_entities, start_session, state,
+    session_entities, start_session, state, streamed_buildings,
 )
 
 
@@ -14,7 +15,7 @@ CASES = {
     "PHYS-02.relative_yaw_pitch": "单轴鼠标位移按当前灵敏度和纵轴配置改变视角及相机实际朝向。",
     "PHYS-02.pitch_limits": "两侧俯仰分别止于 +85° 和 -85°，确认重复输入被消费后仍在边界。",
     "VIEW-01.wasd": "W、A、S、D 产生对应移动意图及相对视线的水平位移，松键后停止。",
-    "VIEW-05.edge_wall_and_restart": "持续向街区边缘移动时被挡在地形内，暂停后经菜单重开并恢复初始场景。",
+    "VIEW-05.edge_wall_and_restart": "出生点只装配附近建筑瓦片，移至街区边缘会卸载远处瓦片。持续移动被挡在地形内，重开恢复初始场景。",
     "VIEW-06.district_map": "M 开关地图并切换鼠标归属，人物标记随移动更新。",
     "VIEW-07.ghost_flight": "Alt 切换幽灵模式，按键与视线控制飞行，穿过边界后可恢复落地。",
 }
@@ -29,6 +30,7 @@ EDGE_CONTACT_DISTANCE_M = 0.6
 EDGE_STOP_SPEED_MPS = 0.10
 EDGE_STOP_DRIFT_M = 0.05
 EDGE_HOLD_SECONDS = 0.25
+MAP_TEST_WALK_M = 14.0
 
 
 def yaw_matches(actual, expected):
@@ -293,11 +295,11 @@ def check_district_map(game, character, camera, sensitivity, pitch_sign, evidenc
     def marker_tracks_east():
         body, marker = position(game, character), marker_position()
         evidence["after_move"] = {"body": body, "marker": marker}
-        return (marker is not None and body[0] > start_body[0] + 2.0
+        return (marker is not None and body[0] > start_body[0] + MAP_TEST_WALK_M
                 and marker[0] > start_marker[0] + 1.0 and abs(marker[1] - start_marker[1]) < 1.0)
 
     with game.hold_key("KeyD"):
-        game.wait(marker_tracks_east, "人物及地图标记向东移动", timeout=5)
+        game.wait(marker_tracks_east, "人物及地图标记向东移动", timeout=10)
     # 人物已按输入前进多个模拟步，鼠标位移也已到达相机输入链。
     window = game.get(game.window, TYPES["window"])[TYPES["window"]]
     pointer_observed = window["internal"]["physical_cursor_position"]
@@ -369,6 +371,8 @@ def exercise(game):
     with game.case("PHYS-02.relative_yaw_pitch") as evidence:
         original_scene = start_session(game)
         character, camera = original_scene["character"][0], original_scene["camera"][0]
+        wait_for_standing(game, character)
+        original_position = position(game, character)
         original_items = sorted(position(game, item) for item in original_scene["items"])
         camera_settings = game.resource(TYPES["game_settings"])["camera"]
         sensitivity = camera_settings["mouse_sensitivity"]
@@ -384,8 +388,14 @@ def exercise(game):
         check_wasd(game, character, camera, facing, evidence)
 
     with game.case("VIEW-05.edge_wall_and_restart") as evidence:
+        total_tiles = len(json.loads((ROOT / "assets/maps/shinjuku/buildings.json").read_text(encoding="utf-8"))["tiles"])
+        original_tiles = streamed_buildings(game)
+        evidence["streamed_tiles"] = {"index_total": total_tiles, "near_spawn": original_tiles}
+        assert_that(0 < len(original_tiles) < total_tiles, "出生点没有按需装配建筑瓦片")
         aim(game, camera, 0.0, 0.0, sensitivity, pitch_sign)
         check_edge_wall(game, character, original_scene["ground"][0], evidence)
+        game.wait(lambda: not set(original_tiles).intersection(streamed_buildings(game)), "远离出生点后卸载原有瓦片")
+        evidence["streamed_tiles"]["near_edge"] = streamed_buildings(game)
         wait_for_standing(game, character)
         edge_view = aim(game, camera, math.pi / 2, 0.30, sensitivity, pitch_sign)["view"]
         observe_view(game, character, camera, evidence, "edge-wall",
@@ -396,21 +406,24 @@ def exercise(game):
         game.click("ReturnToMenu")
         game.wait(lambda: state(game, "MainMenu"), "回到主菜单")
         assert_that(not any(session_entities(game).values()), "离开后仍存在旧场景实体")
+        assert_that(not streamed_buildings(game), "离开后仍存在旧建筑瓦片实体")
         new_scene = start_session(game)
         new_character, new_camera = new_scene["character"][0], new_scene["camera"][0]
+        wait_for_standing(game, new_character)
         recreated = motion(game, new_character)
         new_view = camera_view(game, new_camera)
         new_items = sorted(position(game, item) for item in new_scene["items"])
-        evidence.update(original_scene=original_scene, new_scene=new_scene, position=recreated["position"],
+        evidence["streamed_tiles"]["after_restart"] = streamed_buildings(game)
+        evidence.update(original_scene=original_scene, new_scene=new_scene, original_position=original_position,
+                        position=recreated["position"],
                         original_items=original_items, new_items=new_items, camera=new_view)
         assert_that(all(set(new_scene[kind]).isdisjoint(ids) for kind, ids in original_scene.items()),
                     "重开场景沿用了旧实体")
-        assert_that(math.dist(recreated["position"], [0.0, 0.03, 2.0]) < 0.15
+        assert_that(math.dist(recreated["position"], original_position) < 0.15
                     and all(math.dist(before, after) < 0.15 for before, after in zip(original_items, new_items))
                     and abs(new_view["pitch"]) < 0.001
                     and abs(math.remainder(new_view["yaw"], math.tau)) < 0.001,
                     "重开场景没有恢复角色出生位置、方块布局和初始镜头")
-        wait_for_standing(game, new_character)
         observe_view(game, new_character, new_camera, evidence, "edge-restarted",
                      expected="重回默认出生视角，城市场景和灰盒箱体恢复，暂停覆盖层消失。",
                      view=new_view,

@@ -5,7 +5,8 @@ import math
 from driver import TYPES, assert_that
 
 
-MAP_EDGE = "demo_acceptance::scene_assembly::helsinki::MapEdge"
+MAP_EDGE = "demo_acceptance::scene_assembly::shinjuku::MapEdge"
+BUILDING_TILE = "demo_acceptance::scene_assembly::plateau_tiles::StreamedBuildingTile"
 
 
 def entities(game, kind, *, strict=True):
@@ -23,9 +24,13 @@ def session_entities(game, *, strict=True):
         "camera": entities(game, "first_person_camera", strict=strict),
         "ground": [
             row["entity"] for row in game.query(TYPES["name"])
-            if row["components"][TYPES["name"]] == "Helsinki ground"
+            if row["components"][TYPES["name"]] == "Shinjuku ground"
         ],
     }
+
+
+def streamed_buildings(game):
+    return [row["entity"] for row in game.query(with_=(BUILDING_TILE,))]
 
 
 def camera_view(game, entity):
@@ -90,6 +95,7 @@ def start_session(game):
         return capture["active"] and not capture["skip_motion"]
 
     game.wait(capture_active, "玩法捕获鼠标")
+    game.wait(lambda: streamed_buildings(game), "在出生点装配附近建筑瓦片")
     return scene
 
 

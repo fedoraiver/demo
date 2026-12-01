@@ -2,6 +2,10 @@
 
 Status: implemented
 
+Archived: 2026-12-01
+
+当前地图见[新宿区离线瓦片](2026-12-01-shinjuku-plateau.md)。
+
 ## Problem
 
 玩家走到赫尔辛基街区的裁切线时需要被挡住，以免从地图外落下。这项决定更新了[街区导入记录](2026-11-30-helsinki-map.md)中的边界行为。
@@ -12,7 +16,7 @@ Status: implemented
 
 ## Changes
 
-[场景装配](../../../src/scene_assembly/helsinki.rs)从地图顶点取得边界，开局将四面空气墙挂到地图根下。墙面沿用世界碰撞层，暂停时保留，返回主菜单时随地图清理。
+场景装配从地图顶点取得边界，开局将四面空气墙挂到地图根下。墙面沿用世界碰撞层，暂停时保留，返回主菜单时随地图清理。
 
 ## Alternatives considered
 
