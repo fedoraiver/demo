@@ -1,9 +1,12 @@
 //! 用 BSN 装配赫尔辛基街区、玩家与可搬方块，所有会话实体返回主菜单时清理。
 
+mod grid;
 mod helsinki;
+mod overview;
 
 use bevy::prelude::*;
 use helsinki::{HelsinkiMap, prepare_helsinki};
+pub(crate) use overview::MapOverview;
 
 use crate::{
     character::{Character, CharacterIntent, CharacterMotion, character_body},

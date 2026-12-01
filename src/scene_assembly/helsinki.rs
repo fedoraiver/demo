@@ -8,6 +8,10 @@ use bevy::{
 };
 use serde::Deserialize;
 
+use super::{
+    grid::{GridProjection, meter_grid_texture},
+    overview::MapOverview,
+};
 use crate::{game_flow::AppState, physics::world_collision_layers};
 
 const ASSET: &str = include_str!("../../assets/maps/helsinki.json");
@@ -51,18 +55,17 @@ struct MapData {
 }
 
 #[derive(Deserialize)]
-struct SurfaceData {
-    vertices: Vec<[f32; 3]>,
-    triangles: Vec<[u32; 3]>,
+pub(super) struct SurfaceData {
+    pub(super) vertices: Vec<[f32; 3]>,
+    pub(super) triangles: Vec<[u32; 3]>,
 }
 
 impl SurfaceData {
     fn into_surface(
         self,
         meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<StandardMaterial>,
-        color: Color,
-        flat: bool,
+        material: Handle<StandardMaterial>,
+        grid: Option<GridProjection>,
     ) -> Surface {
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -70,27 +73,25 @@ impl SurfaceData {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.vertices)
         .with_inserted_indices(Indices::U32(self.triangles.into_iter().flatten().collect()));
-        if flat {
+        if grid == Some(GridProjection::Building) {
             mesh.duplicate_vertices();
         }
         mesh.compute_normals();
+        if let Some(projection) = grid {
+            projection.insert_uvs(&mut mesh);
+        }
 
         Surface {
             mesh: meshes.add(mesh),
-            material: materials.add(StandardMaterial {
-                base_color: color,
-                perceptual_roughness: 1.0,
-                ..default()
-            }),
+            material,
         }
     }
 
     fn into_physical_surface(
         self,
         meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<StandardMaterial>,
-        color: Color,
-        flat: bool,
+        material: Handle<StandardMaterial>,
+        grid: GridProjection,
     ) -> PhysicalSurface {
         let flags = TrimeshFlags::FIX_INTERNAL_EDGES
             | TrimeshFlags::DELETE_DEGENERATE_TRIANGLES
@@ -104,13 +105,14 @@ impl SurfaceData {
             self.triangles.clone(),
             flags,
         );
-        let surface = self.into_surface(meshes, materials, color, flat);
+        let surface = self.into_surface(meshes, material, Some(grid));
         PhysicalSurface { surface, collider }
     }
 }
 
 pub(super) fn prepare_helsinki(
     mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -127,28 +129,39 @@ pub(super) fn prepare_helsinki(
             [Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)],
             |[min, max], point| [min.min(point), max.max(point)],
         );
+    commands.insert_resource(MapOverview::new(
+        bounds,
+        &data.ground,
+        &data.water,
+        &data.buildings,
+        &mut images,
+    ));
     let counts = (
         data.ground.triangles.len(),
         data.buildings.triangles.len(),
         data.water.triangles.len(),
     );
+    let grid_texture = images.add(meter_grid_texture());
     let ground = data.ground.into_physical_surface(
         &mut meshes,
-        &mut materials,
-        Color::srgb(0.34, 0.36, 0.38),
-        false,
+        materials.add(map_material(
+            Color::srgb(0.34, 0.36, 0.38),
+            Some(grid_texture.clone()),
+        )),
+        GridProjection::Ground,
     );
     let buildings = data.buildings.into_physical_surface(
         &mut meshes,
-        &mut materials,
-        Color::srgb(0.64, 0.62, 0.59),
-        true,
+        materials.add(map_material(
+            Color::srgb(0.64, 0.62, 0.59),
+            Some(grid_texture),
+        )),
+        GridProjection::Building,
     );
     let water = data.water.into_surface(
         &mut meshes,
-        &mut materials,
-        Color::srgb(0.22, 0.34, 0.40),
-        false,
+        materials.add(map_material(Color::srgb(0.22, 0.34, 0.40), None)),
+        None,
     );
     commands.insert_resource(HelsinkiMap {
         ground,
@@ -163,6 +176,15 @@ pub(super) fn prepare_helsinki(
     info!(target: "demo::scene", ground_triangles = counts.0, building_triangles = counts.1,
         water_triangles = counts.2, ?bounds, asset = "maps/helsinki.json",
         reason = "startup", "Helsinki geometry prepared");
+}
+
+fn map_material(color: Color, texture: Option<Handle<Image>>) -> StandardMaterial {
+    StandardMaterial {
+        base_color: color,
+        base_color_texture: texture,
+        perceptual_roughness: 1.0,
+        ..default()
+    }
 }
 
 impl HelsinkiMap {

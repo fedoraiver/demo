@@ -2,7 +2,7 @@
 
 use super::{HeldBy, HeldTarget, HoldingItems, Pickable, begin_attachment, release_item};
 use crate::{
-    character::{Character, CharacterIntent},
+    character::{Character, CharacterIntent, GhostMode},
     settings::PrototypeConfig,
 };
 use avian3d::prelude::*;
@@ -24,7 +24,7 @@ pub(super) fn handle_interaction(
             &mut CharacterIntent,
             Option<&HoldingItems>,
         ),
-        (With<Character>, Without<Pickable>),
+        (With<Character>, Without<Pickable>, Without<GhostMode>),
     >,
     pickables: Query<
         (

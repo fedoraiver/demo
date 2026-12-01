@@ -10,7 +10,7 @@ mod tests;
 pub(crate) use body::character_body;
 #[cfg(test)]
 pub(crate) use body::character_collider;
-pub(crate) use components::{Character, CharacterIntent, CharacterMotion};
+pub(crate) use components::{Character, CharacterIntent, CharacterMotion, GhostMode};
 
 use avian3d::prelude::PhysicsSystems;
 use bevy::prelude::*;

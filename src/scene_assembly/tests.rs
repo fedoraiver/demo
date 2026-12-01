@@ -13,6 +13,7 @@ use bevy::{
         ButtonState, InputPlugin,
         keyboard::{Key, KeyboardInput},
     },
+    mesh::VertexAttributeValues,
     scene::ScenePlugin,
     state::app::StatesPlugin,
     time::TimeUpdateStrategy,
@@ -39,6 +40,7 @@ fn scene_app(with_states: bool) -> App {
         InputPlugin,
         EnhancedInputPlugin,
     ))
+    .init_asset::<Image>()
     .init_asset::<Mesh>()
     .init_asset::<StandardMaterial>()
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
@@ -167,16 +169,42 @@ fn startup_spawns_helsinki_meshes_bodies_and_controller_from_bundled_data() {
         Some(&world_collision_layers())
     );
     assert!(world.get::<Collider>(water).is_none());
-    for surface in [ground, buildings, water] {
+    let [ground_grid, building_grid, water_grid] = [ground, buildings, water].map(|surface| {
         let handle = world
             .get::<MeshMaterial3d<StandardMaterial>>(surface)
             .unwrap();
-        let material = world
+        world
             .resource::<Assets<StandardMaterial>>()
             .get(&handle.0)
-            .unwrap();
-        assert!(material.base_color_texture.is_none());
+            .unwrap()
+            .base_color_texture
+            .as_ref()
+    });
+    assert!(ground_grid.is_some());
+    assert_eq!(ground_grid, building_grid);
+    assert!(water_grid.is_none());
+
+    let grid = world
+        .resource::<Assets<Image>>()
+        .get(ground_grid.unwrap())
+        .unwrap();
+    let width = grid.width() as usize;
+    assert_eq!(grid.texture_descriptor.mip_level_count, width.ilog2() + 1);
+    let data = grid.data.as_ref().unwrap();
+    let shade_at = |u: f32, v: f32| {
+        let x = (u * width as f32) as usize;
+        let y = (v * width as f32) as usize;
+        data[4 * (y * width + x)]
+    };
+    assert!(shade_at(0.0, 0.1) < shade_at(0.2, 0.1));
+    assert_eq!(shade_at(0.01, 0.1), shade_at(0.0, 0.1));
+    assert_eq!(shade_at(0.99, 0.1), shade_at(0.0, 0.1));
+    for line in 1..5 {
+        let minor = line as f32 * 0.2;
+        assert!(shade_at(minor, 0.1) < shade_at(minor + 0.01, 0.1));
+        assert_eq!(shade_at(minor, 0.1), shade_at(0.1, minor));
     }
+    verify_grid_projection(world, ground, buildings);
 
     let items: Vec<_> = world
         .query_filtered::<(&Transform, &Collider, &RigidBody, &Mesh3d), With<Pickable>>()
@@ -195,6 +223,57 @@ fn startup_spawns_helsinki_meshes_bodies_and_controller_from_bundled_data() {
     for name in world.query::<&Name>().iter(world) {
         assert!(!name.as_str().is_empty());
     }
+}
+
+fn verify_grid_projection(world: &World, ground: Entity, buildings: Entity) {
+    let meshes = world.resource::<Assets<Mesh>>();
+    let (ground_positions, ground_uvs) =
+        mesh_positions_and_uvs(meshes.get(&world.get::<Mesh3d>(ground).unwrap().0).unwrap());
+    assert_eq!(ground_positions.len(), ground_uvs.len());
+    assert!(
+        ground_positions
+            .iter()
+            .zip(ground_uvs)
+            .all(|(&[x, _, z], &uv)| uv == [x, z])
+    );
+
+    let building_mesh = meshes
+        .get(&world.get::<Mesh3d>(buildings).unwrap().0)
+        .unwrap();
+    let (building_positions, building_uvs) = mesh_positions_and_uvs(building_mesh);
+    let normals = building_mesh
+        .attribute(Mesh::ATTRIBUTE_NORMAL)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let face = normals
+        .chunks_exact(3)
+        .position(|face| {
+            // 选择轴线均有分量的斜向立面，验证贴图宽度没有随建筑朝向压缩。
+            let [x, y, z] = face[0];
+            y.abs() < 0.01 && x.abs() > 0.25 && z.abs() > 0.25
+        })
+        .unwrap()
+        * 3;
+    for offset in 1..3 {
+        let world_distance =
+            Vec3::from(building_positions[face]).distance(building_positions[face + offset].into());
+        let uv_distance =
+            Vec2::from(building_uvs[face]).distance(building_uvs[face + offset].into());
+        assert!((world_distance - uv_distance).abs() < 0.001);
+    }
+}
+
+fn mesh_positions_and_uvs(mesh: &Mesh) -> (&[[f32; 3]], &[[f32; 2]]) {
+    let positions = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+        panic!("Grid mesh must use float2 UVs");
+    };
+    (positions, uvs)
 }
 
 #[test]
@@ -301,6 +380,34 @@ fn imported_streets_support_walking_and_the_cathedral_has_collision() {
         world.get::<Name>(hit.entity).unwrap().as_str(),
         "Helsinki buildings"
     );
+}
+
+#[test]
+fn overview_projects_the_cathedral_spawn_and_harbor_in_north_up_order() {
+    let mut app = scene_app(false);
+    app.update();
+    let overview = app.world().resource::<MapOverview>();
+    let images = app.world().resource::<Assets<Image>>();
+    let image = images.get(&overview.image).unwrap();
+    let size = image.texture_descriptor.size;
+    let data = image.data.as_ref().unwrap();
+    let cathedral = overview.project(Vec3::new(-10.0, 100.0, -149.0));
+    let spawn = overview.project(Vec3::new(0.0, 0.0, 2.0));
+    let harbor = overview.project(Vec3::new(250.0, 0.0, 250.0));
+    assert!(cathedral.x < spawn.x && spawn.x < harbor.x);
+    assert!(cathedral.y < spawn.y && spawn.y < harbor.y);
+    assert_eq!(overview.width_m(), 600.0);
+    let pixel = |position: Vec2| {
+        let texel = (position * Vec2::new(size.width as f32, size.height as f32)).as_uvec2();
+        let index = ((texel.y * size.width + texel.x) * 4) as usize;
+        &data[index..index + 4]
+    };
+    use bevy::color::ColorToPacked;
+    let building = MapOverview::building_color().to_srgba().to_u8_array();
+    assert_eq!(pixel(cathedral), building);
+    assert_ne!(pixel(spawn), building);
+    assert_ne!(pixel(harbor), building);
+    assert_ne!(pixel(spawn), pixel(harbor));
 }
 
 #[test]

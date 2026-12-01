@@ -15,8 +15,13 @@ CASES = {
     "PHYS-02.pitch_limits": "两侧俯仰分别止于 +85° 和 -85°，确认重复输入被消费后仍在边界。",
     "VIEW-01.wasd": "W、A、S、D 产生对应移动意图及相对视线的水平位移，松键后停止。",
     "VIEW-05.edge_wall_and_restart": "持续向街区边缘移动时被挡在地形内，暂停后经菜单重开并恢复初始场景。",
+    "VIEW-06.district_map": "M 开关地图并切换鼠标归属，人物标记随移动更新。",
+    "VIEW-07.ghost_flight": "Alt 切换幽灵模式，按键与视线控制飞行，穿过边界后可恢复落地。",
 }
 
+GHOST_MODE = "demo_acceptance::character::components::GhostMode"
+MAP_OVERLAY = "demo_acceptance::ui::map::MapOverlay"
+MAP_PLAYER_MARKER = "demo_acceptance::ui::map::MapPlayerMarker"
 ANGLE_TOLERANCE = 0.005
 PITCH_LIMIT_TOLERANCE = 0.001
 CAPTURE_POSITION_TOLERANCE_M = 0.05
@@ -246,6 +251,120 @@ def check_edge_wall(game, character, ground, evidence):
         evidence["blocked"] = game.wait(stays_blocked, "持续按 S 时角色在边缘接地并停止向外移动", timeout=15)
 
 
+def check_district_map(game, character, camera, sensitivity, pitch_sign, evidence):
+    def overlay_open():
+        return bool(game.query(with_=(MAP_OVERLAY,)))
+
+    def cursor_options():
+        return game.get(game.window, TYPES["cursor_options"])[TYPES["cursor_options"]]
+
+    def cursor_released():
+        options = evidence["open_cursor"] = cursor_options()
+        return options["visible"] and options["grab_mode"] == "None"
+
+    def cursor_recaptured():
+        options = evidence["closed_cursor"] = cursor_options()
+        capture = game.get(camera, TYPES["mouse_look_state"])[TYPES["mouse_look_state"]]
+        return (not options["visible"] and options["grab_mode"] == "Locked"
+                and capture["active"] and not capture["skip_motion"])
+
+    def marker_position():
+        rows = game.query(TYPES["computed_node"], TYPES["ui_global_transform"], with_=(MAP_PLAYER_MARKER,))
+        if len(rows) == 1:
+            components = rows[0]["components"]
+            if min(components[TYPES["computed_node"]]["size"]) > 0:
+                return components[TYPES["ui_global_transform"]][-2:]
+
+    before_view = evidence["before_view"] = camera_view(game, camera)
+    game.tap("KeyM")
+    game.wait(overlay_open, "M 打开地图")
+    game.wait(cursor_released, "地图打开时显示并释放光标", timeout=5)
+    start_marker = game.wait(marker_position, "人物标记布局就绪")
+    start_body = position(game, character)
+    evidence["before_move"] = {"body": start_body, "marker": start_marker}
+    evidence["screenshot"] = game.screenshot("district-map.png")
+
+    delta = [40.0, -30.0]
+    pointer_target = [start_marker[0] + delta[0], start_marker[1] + delta[1]]
+    game.move_cursor(start_marker)
+    game.move_cursor(pointer_target)
+    game.mouse_motion(delta)
+
+    def marker_tracks_east():
+        body, marker = position(game, character), marker_position()
+        evidence["after_move"] = {"body": body, "marker": marker}
+        return (marker is not None and body[0] > start_body[0] + 2.0
+                and marker[0] > start_marker[0] + 1.0 and abs(marker[1] - start_marker[1]) < 1.0)
+
+    with game.hold_key("KeyD"):
+        game.wait(marker_tracks_east, "人物及地图标记向东移动", timeout=5)
+    # 人物已按输入前进多个模拟步，鼠标位移也已到达相机输入链。
+    window = game.get(game.window, TYPES["window"])[TYPES["window"]]
+    pointer_observed = window["internal"]["physical_cursor_position"]
+    after_view = camera_sample(game, camera)
+    evidence["map_pointer_motion"] = {"delta": delta, "target": pointer_target,
+                                      "observed": pointer_observed, "camera": after_view}
+    assert_that(pointer_observed == pointer_target, "自由光标未移动到目标位置")
+    assert_that(reaches_angles(after_view, before_view["yaw"], before_view["pitch"]),
+                "地图打开时鼠标位移改变了视角")
+
+    game.tap("KeyM")
+    game.wait(lambda: not overlay_open(), "再次按 M 关闭地图")
+    game.wait(cursor_recaptured, "地图关闭后隐藏光标并恢复捕获", timeout=5)
+    closed_view = evidence["closed_view"] = camera_sample(game, camera)
+    assert_that(reaches_angles(closed_view, before_view["yaw"], before_view["pitch"]),
+                "重新捕获时应用了地图打开期间的鼠标位移")
+    evidence["resumed_look"] = aim(game, camera, (before_view["yaw"] - 0.15) % math.tau,
+                                   before_view["pitch"] + 0.12, sensitivity, pitch_sign)
+
+
+def check_ghost_flight(game, character, camera, ground, sensitivity, pitch_sign, evidence):
+    def ghost_active():
+        return any(row["entity"] == character for row in game.query(with_=(GHOST_MODE,)))
+
+    def fly(key, label, check):
+        def reached():
+            sample = motion(game, character)
+            evidence[label] = sample
+            return check(sample)
+
+        with game.hold_key(key, logical_key="Control" if key == "ControlLeft" else None):
+            game.wait(reached, label, timeout=5)
+        game.wait(lambda: math.hypot(*motion(game, character)["velocity"]) < 0.10,
+                  f"松开 {key} 后飞行停止", timeout=5)
+
+    prepare_edge_start(game, character, ground, evidence)
+    boundary_z = evidence["fixture"]["edge"]["boundary_z"]
+    start_y = position(game, character)[1]
+    game.tap("AltLeft", logical_key="Alt")
+    game.wait(ghost_active, "Alt 开启幽灵模式")
+    fly("Space", "空格垂直上升", lambda sample: sample["position"][1] > start_y + 3.0)
+    high_y = position(game, character)[1]
+    fly("ControlLeft", "Ctrl 垂直下降", lambda sample: sample["position"][1] < high_y - 1.0)
+
+    camera_forward = aim(game, camera, 0.0, -0.45, sensitivity, pitch_sign)["forward"]
+    start = position(game, character)
+
+    def follows_view(sample):
+        velocity = sample["velocity"]
+        speed = math.hypot(*velocity)
+        alignment = sum(a * b for a, b in zip(velocity, camera_forward))
+        return speed > 20.0 and alignment > speed * 0.99 and sample["position"][1] > start[1] + 0.8
+
+    fly("KeyW", "W 沿抬头视线快速飞行", follows_view)
+    aim(game, camera, math.pi, 0.0, sensitivity, pitch_sign)
+    fly("KeyW", "穿过南侧空气墙", lambda sample: sample["position"][2] > boundary_z + 2.0)
+    aim(game, camera, 0.0, 0.22, sensitivity, pitch_sign)
+    evidence["screenshot"] = game.screenshot("ghost-beyond-boundary.png")
+    # 沿同一路线飞回陆地，给退出后的落地留出空间。
+    aim(game, camera, 0.0, 0.0, sensitivity, pitch_sign)
+    fly("KeyW", "飞回空气墙内侧", lambda sample: sample["position"][2] < boundary_z - 3.0)
+    game.tap("AltLeft", logical_key="Alt")
+    game.wait(lambda: not ghost_active(), "Alt 恢复物理移动")
+    wait_for_standing(game, character)
+    evidence["landed"] = motion(game, character)
+
+
 def exercise(game):
     with game.case("PHYS-02.relative_yaw_pitch") as evidence:
         original_scene = start_session(game)
@@ -296,6 +415,13 @@ def exercise(game):
                      expected="重回默认出生视角，城市场景和灰盒箱体恢复，暂停覆盖层消失。",
                      view=new_view,
                      trigger={"actions": ["ReturnToMenu", "StartGame"]})
+
+    with game.case("VIEW-06.district_map") as evidence:
+        check_district_map(game, new_character, new_camera, sensitivity, pitch_sign, evidence)
+
+    with game.case("VIEW-07.ghost_flight") as evidence:
+        check_ghost_flight(game, new_character, new_camera, new_scene["ground"][0],
+                           sensitivity, pitch_sign, evidence)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 //! 角色业务身份、持续意图和由真实物理状态派生的运动信息。
 
+use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
 
 /// 具有移动和跳跃能力的角色。
@@ -24,8 +25,23 @@ pub struct Character;
 pub struct CharacterIntent {
     /// 角色局部水平输入轴：x 表示左右横移，y 表示前后移动。
     pub movement: Vec2,
+    /// 飞行时沿世界 Y 轴的持续输入，正值上升。
+    pub flight_vertical: f32,
+    pub ghost_toggle_pending: bool,
     pub jump_pending: bool,
     pub interact_pending: bool,
+}
+
+/// 幽灵飞行保留切换前的身体配置，退出时恢复原有碰撞状态。
+#[derive(Component)]
+#[cfg_attr(
+    any(feature = "inspector", feature = "acceptance-test"),
+    derive(Reflect),
+    reflect(Component)
+)]
+pub(crate) struct GhostMode {
+    pub body_before: RigidBody,
+    pub collider_was_disabled: bool,
 }
 
 /// 接地状态由物理查询派生；实际速度直接读取 Avian 的 LinearVelocity。
