@@ -14,6 +14,7 @@ fn diagnostic_components_register_only_with_a_tool_feature() {
     for component in [
         TypeId::of::<FirstPersonCamera>(),
         TypeId::of::<MouseLookState>(),
+        TypeId::of::<GhostMode>(),
     ] {
         assert_eq!(
             registry
@@ -364,8 +365,8 @@ mod action_tests {
             .iter()
             .flat_map(|action| app.world().get::<Bindings>(*action).unwrap().iter())
             .collect::<Vec<_>>();
-        assert_eq!(actions.len(), 4);
-        assert_eq!(bindings.len(), 7);
+        assert_eq!(actions.len(), 6);
+        assert_eq!(bindings.len(), 12);
         let mut binding_names = bindings
             .iter()
             .map(|entity| app.world().get::<Name>(*entity).unwrap().as_str())
@@ -374,6 +375,11 @@ mod action_tests {
         assert_eq!(
             binding_names,
             [
+                "Ghost ascend binding",
+                "Ghost descend left binding",
+                "Ghost descend right binding",
+                "Ghost toggle left binding",
+                "Ghost toggle right binding",
                 "Interact binding",
                 "Jump binding",
                 "Mouse look binding",
@@ -1020,10 +1026,247 @@ mod pose_tests {
         }
     }
 
+    mod ghost_tests {
+        use super::*;
+        use avian3d::prelude::ColliderDisabled;
+
+        fn press(app: &mut App, key: KeyCode) {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(key);
+        }
+
+        fn release(app: &mut App, key: KeyCode) {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(key);
+        }
+
+        fn tap_alt(app: &mut App, key: KeyCode) {
+            press(app, key);
+            app.update();
+            release(app, key);
+            app.update();
+        }
+
+        #[test]
+        fn ghost_uses_camera_pitch_and_world_vertical_inputs_then_hovers_without_capture() {
+            let (mut app, window, character, camera, _) = test_app();
+            let start = app.world().get::<Position>(character).unwrap().0;
+            tap_alt(&mut app, KeyCode::AltLeft);
+            assert!(app.world().get::<GhostMode>(character).is_none());
+            fixed_step(&mut app);
+            assert!(app.world().get::<GhostMode>(character).is_some());
+            assert!(app.world().get::<ColliderDisabled>(character).is_some());
+            assert_eq!(
+                app.world().get::<RigidBody>(character),
+                Some(&RigidBody::Kinematic)
+            );
+            assert_eq!(app.world().get::<Position>(character).unwrap().0, start);
+
+            mouse_motion(&mut app, Vec2::new(110.0, -160.0));
+            press(&mut app, KeyCode::KeyW);
+            fixed_step(&mut app);
+            let forward = *app.world().get::<Transform>(camera).unwrap().forward();
+            let velocity = app.world().get::<LinearVelocity>(character).unwrap().0;
+            let displacement = app.world().get::<Position>(character).unwrap().0 - start;
+            assert!(forward.y > 0.5);
+            assert!(velocity.abs_diff_eq(forward * 24.0, 0.0001));
+            assert!(displacement.abs_diff_eq(velocity / 60.0, 0.0001));
+
+            release(&mut app, KeyCode::KeyW);
+            press(&mut app, KeyCode::Space);
+            fixed_step(&mut app);
+            assert_eq!(
+                app.world().get::<LinearVelocity>(character).unwrap().0,
+                Vec3::Y * 24.0
+            );
+            press(&mut app, KeyCode::ControlLeft);
+            press(&mut app, KeyCode::ControlRight);
+            fixed_step(&mut app);
+            assert_eq!(
+                app.world().get::<LinearVelocity>(character).unwrap().0,
+                Vec3::ZERO
+            );
+            release(&mut app, KeyCode::Space);
+            fixed_step(&mut app);
+            assert_eq!(
+                app.world().get::<LinearVelocity>(character).unwrap().0,
+                Vec3::NEG_Y * 24.0
+            );
+
+            toggle_capture(&mut app, window);
+            let before = app.world().get::<Position>(character).unwrap().0;
+            fixed_step(&mut app);
+            assert_eq!(app.world().get::<Position>(character).unwrap().0, before);
+            assert_eq!(
+                app.world().get::<LinearVelocity>(character).unwrap().0,
+                Vec3::ZERO
+            );
+        }
+
+        #[test]
+        fn ghost_passes_through_a_wall_and_restores_physics_only_at_a_clear_pose() {
+            let (mut app, _, character, _, _) = test_app();
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(5.0, 4.0, 0.1),
+                Transform::from_xyz(0.0, 2.0, -1.2),
+            ));
+            fixed_step(&mut app);
+
+            press(&mut app, KeyCode::AltLeft);
+            press(&mut app, KeyCode::Space);
+            fixed_step(&mut app);
+            release(&mut app, KeyCode::Space);
+            press(&mut app, KeyCode::KeyW);
+            for _ in 0..3 {
+                fixed_step(&mut app);
+            }
+            // 同一次长按没有触发第二次切换，且完整胶囊与墙重叠时仍能移动。
+            assert!(app.world().get::<GhostMode>(character).is_some());
+            assert!((app.world().get::<Position>(character).unwrap().0.z + 1.2).abs() < 0.0001);
+            release(&mut app, KeyCode::AltLeft);
+            release(&mut app, KeyCode::KeyW);
+            app.update();
+            tap_alt(&mut app, KeyCode::AltRight);
+            fixed_step(&mut app);
+            assert!(app.world().get::<GhostMode>(character).is_some());
+
+            press(&mut app, KeyCode::KeyW);
+            for _ in 0..3 {
+                fixed_step(&mut app);
+            }
+            assert!(app.world().get::<Position>(character).unwrap().0.z < -2.35);
+            release(&mut app, KeyCode::KeyW);
+            tap_alt(&mut app, KeyCode::AltRight);
+            fixed_step(&mut app);
+            assert!(app.world().get::<GhostMode>(character).is_none());
+            assert!(app.world().get::<ColliderDisabled>(character).is_none());
+            assert_eq!(
+                app.world().get::<RigidBody>(character),
+                Some(&RigidBody::Dynamic)
+            );
+            let velocity = app.world().get::<LinearVelocity>(character).unwrap().0;
+            assert!(velocity.y < 0.0);
+            assert_eq!(velocity.xz(), Vec2::ZERO);
+            for _ in 0..60 {
+                fixed_step(&mut app);
+            }
+            assert!(
+                app.world()
+                    .get::<CharacterMotion>(character)
+                    .unwrap()
+                    .grounded
+            );
+        }
+
+        #[test]
+        fn entering_ghost_releases_the_held_item_and_disables_pickup() {
+            let (mut app, _, character, _, _) = test_app();
+            let item = spawn_test_item(&mut app, Vec3::new(0.0, 0.3, -1.0));
+            fixed_step(&mut app);
+            press(&mut app, KeyCode::KeyE);
+            fixed_step(&mut app);
+            assert!(app.world().get::<HeldBy>(item).is_some());
+            release(&mut app, KeyCode::KeyE);
+            for _ in 0..30 {
+                fixed_step(&mut app);
+            }
+            let item_before = app.world().get::<Position>(item).unwrap().0;
+            tap_alt(&mut app, KeyCode::AltLeft);
+            fixed_step(&mut app);
+            assert!(app.world().get::<GhostMode>(character).is_some());
+            assert!(app.world().get::<HeldBy>(item).is_none());
+            assert_eq!(
+                app.world().get::<RigidBody>(item),
+                Some(&RigidBody::Dynamic)
+            );
+            let item_after = app.world().get::<Position>(item).unwrap().0;
+            assert!(item_after.distance(item_before) < 0.02);
+            assert!(item_after.y < item_before.y);
+
+            press(&mut app, KeyCode::KeyE);
+            fixed_step(&mut app);
+            assert!(app.world().get::<HeldBy>(item).is_none());
+            assert!(
+                !app.world()
+                    .get::<CharacterIntent>(character)
+                    .unwrap()
+                    .interact_pending
+            );
+        }
+    }
+
     mod capture_tests {
         //! F3 输入归属切换与窗口生命周期的无窗口回归。
 
         use super::*;
+
+        #[test]
+        fn map_releases_cursor_and_recaptures_without_applying_free_mouse_motion() {
+            let (mut app, window, character, camera, controller) = test_app();
+            let angles = |app: &App| {
+                let view = app.world().get::<FirstPersonCamera>(camera).unwrap();
+                (view.yaw, view.pitch)
+            };
+            let before = angles(&app);
+            let map = app.world_mut().spawn(MapOverlay).id();
+            mouse_motion(&mut app, Vec2::new(120.0, 90.0));
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyW);
+            app.update();
+            assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+            let cursor = app.world().get::<CursorOptions>(window).unwrap();
+            assert!(cursor.visible);
+            assert_eq!(cursor.grab_mode, CursorGrabMode::None);
+            assert!(
+                **app
+                    .world()
+                    .get::<ContextActivity<GameplayContext>>(controller)
+                    .unwrap()
+            );
+            assert_eq!(
+                app.world()
+                    .get::<CharacterIntent>(character)
+                    .unwrap()
+                    .movement,
+                Vec2::Y
+            );
+            assert_eq!(angles(&app), before);
+
+            app.world_mut().despawn(map);
+            mouse_motion(&mut app, Vec2::new(120.0, 90.0));
+            app.update();
+            assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+            let cursor = app.world().get::<CursorOptions>(window).unwrap();
+            assert!(!cursor.visible);
+            assert_eq!(cursor.grab_mode, CursorGrabMode::Locked);
+            assert_eq!(angles(&app), before);
+
+            mouse_motion(&mut app, Vec2::new(10.0, 5.0));
+            app.update();
+            assert_ne!(angles(&app), before);
+        }
+
+        #[test]
+        fn closing_map_after_focus_loss_leaves_cursor_free_until_f3() {
+            let (mut app, window, _, camera, _) = test_app();
+            let map = app.world_mut().spawn(MapOverlay).id();
+            app.update();
+            app.world_mut().write_message(WindowFocused {
+                window,
+                focused: false,
+            });
+            app.update();
+            app.world_mut().despawn(map);
+            app.update();
+            assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+            assert!(app.world().get::<CursorOptions>(window).unwrap().visible);
+            toggle_capture(&mut app, window);
+            assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+        }
 
         #[test]
         fn f3_toggles_capture_and_clicks_do_not_recapture() {

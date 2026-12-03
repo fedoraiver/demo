@@ -3,7 +3,7 @@
 use super::*;
 use bevy_enhanced_input::prelude::{Cancel, Press, *};
 
-/// 控制者的步行输入上下文；角色实体不直接持有设备绑定。
+/// 控制者的游戏输入上下文；角色实体不直接持有设备绑定。
 #[derive(Component, Default, Clone)]
 pub struct GameplayContext;
 
@@ -26,6 +26,16 @@ pub struct JumpAction;
 #[derive(InputAction)]
 #[action_output(bool)]
 pub struct InteractAction;
+
+/// 每次按下请求切换幽灵飞行。
+#[derive(InputAction)]
+#[action_output(bool)]
+pub(super) struct ToggleGhostAction;
+
+/// 持续读入飞行的上升和下降输入，X 为上升、Y 为下降。
+#[derive(InputAction)]
+#[action_output(Vec2)]
+pub(super) struct ElevateAction;
 
 /// 为指定玩家与角色创建键盘控制者，返回本次运行的控制者实体。
 ///
@@ -72,6 +82,17 @@ pub(super) fn keyboard_context() -> impl Scene {
                 (KeyCode::KeyA, Name::new("Move left binding")),
             )} ]
             --
+            Action::<ElevateAction>::new()
+            ActionSettings { accumulation: Accumulation::MaxAbs }
+            Bindings [
+                Name("Ghost ascend binding") Binding(KeyCode::Space)
+                --
+                Name("Ghost descend left binding") Binding(KeyCode::ControlLeft) ~SwizzleAxis::YXZ
+                --
+                Name("Ghost descend right binding") Binding(KeyCode::ControlRight) ~SwizzleAxis::YXZ
+            ]
+            --
+            // 上升动作先读取 Space 而不消费，普通模式仍能读取同一次按键的跳跃请求。
             Action::<JumpAction>::new()
             ActionSettings { consume_input: true, require_reset: true }
             Press
@@ -81,6 +102,15 @@ pub(super) fn keyboard_context() -> impl Scene {
             ActionSettings { consume_input: true, require_reset: true }
             Press
             Bindings [ Name("Interact binding") Binding(KeyCode::KeyE) ]
+            --
+            Action::<ToggleGhostAction>::new()
+            ActionSettings { consume_input: true, require_reset: true }
+            Press
+            Bindings [
+                Name("Ghost toggle left binding") Binding(KeyCode::AltLeft)
+                --
+                Name("Ghost toggle right binding") Binding(KeyCode::AltRight)
+            ]
         ]
     }
 }
@@ -147,7 +177,7 @@ pub(super) fn clear_cancelled_movement(
 pub(super) fn request_jump(
     event: On<Fire<JumpAction>>,
     controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
+    mut characters: Query<&mut CharacterIntent, (With<Character>, Without<GhostMode>)>,
 ) {
     let Ok(controlled) = controllers.get(event.context) else {
         return;
@@ -161,7 +191,7 @@ pub(super) fn request_jump(
 pub(super) fn request_interaction(
     event: On<Fire<InteractAction>>,
     controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
+    mut characters: Query<&mut CharacterIntent, (With<Character>, Without<GhostMode>)>,
 ) {
     let Ok(controlled) = controllers.get(event.context) else {
         return;
@@ -170,4 +200,44 @@ pub(super) fn request_interaction(
         return;
     };
     intent.interact_pending = true;
+}
+
+/// 合并同一固定步前的切换请求，两次有效按键抵消。
+pub(super) fn request_ghost_toggle(
+    event: On<Fire<ToggleGhostAction>>,
+    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
+    mut characters: Query<&mut CharacterIntent, With<Character>>,
+) {
+    if let Ok(controlled) = controllers.get(event.context)
+        && let Ok(mut intent) = characters.get_mut(controlled.character)
+    {
+        intent.ghost_toggle_pending = !intent.ghost_toggle_pending;
+    }
+}
+
+pub(super) fn record_elevation(
+    event: On<Fire<ElevateAction>>,
+    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
+    mut characters: Query<&mut CharacterIntent, With<Character>>,
+) {
+    let vertical = event.value.x - event.value.y;
+    if let Ok(controlled) = controllers.get(event.context)
+        && let Ok(mut intent) = characters.get_mut(controlled.character)
+        && intent.flight_vertical != vertical
+    {
+        intent.flight_vertical = vertical;
+    }
+}
+
+pub(super) fn clear_completed_elevation(
+    event: On<Complete<ElevateAction>>,
+    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
+    mut characters: Query<&mut CharacterIntent, With<Character>>,
+) {
+    if let Ok(controlled) = controllers.get(event.context)
+        && let Ok(mut intent) = characters.get_mut(controlled.character)
+        && intent.flight_vertical != 0.0
+    {
+        intent.flight_vertical = 0.0;
+    }
 }

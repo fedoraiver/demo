@@ -3,7 +3,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::{Character, CharacterIntent, CharacterMotion};
+use super::{Character, CharacterIntent, CharacterMotion, GhostMode};
 use crate::{
     item_interaction::{HeldBy, HeldCollisionProxy},
     settings::PrototypeConfig,
@@ -33,7 +33,7 @@ pub(super) fn update_grounded(
             Option<&CollisionLayers>,
             &mut CharacterMotion,
         ),
-        With<Character>,
+        (With<Character>, Without<GhostMode>),
     >,
 ) {
     let probe = Collider::sphere(config.character_radius * GROUND_PROBE_RADIUS_RATIO);
@@ -92,7 +92,7 @@ pub(super) fn move_characters(
     config: Res<PrototypeConfig>,
     mut characters: Query<
         (Forces, &Transform, &CharacterIntent, &CharacterMotion),
-        With<Character>,
+        (With<Character>, Without<GhostMode>),
     >,
 ) {
     for (mut forces, transform, intent, motion) in &mut characters {
@@ -127,7 +127,7 @@ pub(super) fn jump_characters(
             &mut CharacterIntent,
             &mut CharacterMotion,
         ),
-        With<Character>,
+        (With<Character>, Without<GhostMode>),
     >,
 ) {
     for (entity, mut forces, mass, mut intent, mut motion) in &mut characters {

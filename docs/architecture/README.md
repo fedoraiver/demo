@@ -81,7 +81,7 @@ flowchart TD
 | character | `CharacterPlugin` | [角色身份、意图、接地与运动](character.md)。 |
 | item_interaction | `ItemInteractionPlugin` | [拾取、共享刚体持握与释放](item_interaction.md)。 |
 | physics | `GamePhysicsPlugin` | [Avian、重力与碰撞](physics.md)。 |
-| [scene_assembly](../../src/scene_assembly/mod.rs) | `SceneAssemblyPlugin` | 以 BSN 装配程序生成的平地、玩家、控制者、相机、灯光和三个方块。 |
+| [scene_assembly](../../src/scene_assembly/mod.rs) | `SceneAssemblyPlugin` | 装配新宿区地形、第一人称角色与可搬方块，按位置更新本地建筑瓦片。 |
 | ui | `GameUiPlugin` | [页面、菜单、控件与背景](ui.md)。 |
 | settings | `GameSettingsPlugin` | [设置、草稿、原型参数与限帧](settings.md)。 |
 | audio | `GameAudioPlugin` | [声音请求、混音与设备输出](audio.md)。 |

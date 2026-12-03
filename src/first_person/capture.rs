@@ -1,4 +1,4 @@
-//! F3 切换鼠标捕获状态，并在检查器启用时同步输入归属。
+//! 根据窗口、地图和检查器状态同步鼠标捕获与玩法输入归属。
 
 use super::*;
 #[cfg(feature = "inspector")]
@@ -29,6 +29,7 @@ pub(super) fn sync_mouse_capture(
         With<PrimaryEguiContext>,
     >,
     app_state: Option<Res<State<AppState>>>,
+    map_overlay: Query<(), With<MapOverlay>>,
 ) {
     let running = app_state
         .as_ref()
@@ -41,6 +42,7 @@ pub(super) fn sync_mouse_capture(
                     reason = "window_unavailable", "Mouse look capture changed");
             }
             state.active = false;
+            state.controls_active = false;
             state.skip_motion = true;
         }
         for (controller, _, _, activity) in &controllers {
@@ -58,7 +60,10 @@ pub(super) fn sync_mouse_capture(
         lost_focus |= event.window == window_entity && !event.focused;
     }
 
+    let map_open = !map_overlay.is_empty();
     let mut any_active = false;
+    #[cfg(feature = "inspector")]
+    let mut any_controls_active = false;
     for (camera, target, mut state) in &mut cameras {
         let character = target.map(|target| target.character);
         let available = character.is_some_and(|character| {
@@ -80,27 +85,33 @@ pub(super) fn sync_mouse_capture(
         state.target_available = available;
         let before = state.active;
         let reason = if !running {
-            state.active = false;
+            state.controls_active = false;
             "menu_open"
         } else if !available {
-            state.active = false;
+            state.controls_active = false;
             "camera_binding_unavailable"
         } else if lost_focus || !window.focused {
-            state.active = false;
+            state.controls_active = false;
             "window_focus_lost"
         } else if keys.just_pressed(KeyCode::Escape) {
-            state.active = false;
+            state.controls_active = false;
             "escape_pressed"
         } else if keys.just_pressed(KeyCode::F3) {
             // F3 须在玩法动作准备前处理，即使玩法输入已停用也能恢复捕获。
-            state.active = !state.active;
+            state.controls_active = !state.controls_active;
             "capture_toggle"
         } else if !state.initialized {
-            state.active = true;
+            state.controls_active = true;
             "initialization"
+        } else if state.controls_active && map_open {
+            "map_opened"
+        } else if state.controls_active && !before {
+            "map_closed"
         } else {
             "unchanged"
         };
+        // 地图只接管鼠标，键盘玩法与检查器输入仍按 F3 和窗口焦点划分。
+        state.active = state.controls_active && !map_open;
         state.skip_motion = !state.initialized || before != state.active;
         if !state.initialized || before != state.active {
             info!(target: "demo::camera", ?camera, ?character,
@@ -110,6 +121,10 @@ pub(super) fn sync_mouse_capture(
         }
         state.initialized = true;
         any_active |= state.active;
+        #[cfg(feature = "inspector")]
+        {
+            any_controls_active |= state.controls_active;
+        }
     }
     #[cfg(feature = "inspector")]
     let capture_started = any_active && cursor.visible;
@@ -122,7 +137,7 @@ pub(super) fn sync_mouse_capture(
     };
     #[cfg(feature = "inspector")]
     for (mut settings, mut input) in &mut egui_contexts {
-        let enabled = !any_active;
+        let enabled = !any_controls_active;
         let systems = &mut settings.input_system_settings;
         systems.run_write_window_pointer_moved_messages = enabled;
         systems.run_write_pointer_button_messages = enabled;
@@ -143,7 +158,7 @@ pub(super) fn sync_mouse_capture(
                         .get(controlled_camera.camera)
                         .is_ok_and(|(_, target, state)| {
                             target.is_some_and(|target| target.character == character.character)
-                                && state.active
+                                && state.controls_active
                         })
                 });
         if **activity != after {

@@ -10,9 +10,11 @@ Cargo workspace 默认选择普通游戏。检查器和验收在各自包中默�
 
 ## 菜单与会话生命周期
 
-场景在离开主菜单时装配；无应用状态的最小测试在 `Startup` 复用入口。控制者通过关系组件关联角色和一台第一人称相机；关联细节见[第一人称架构](first_person.md)，场景尺寸与可见边界见[灰盒场景](../player-guide.md#灰盒场景)。
+场景在离开主菜单时装配；无应用状态的最小测试在 `Startup` 复用入口。控制者通过关系组件关联角色和一台第一人称相机；关联细节见[第一人称架构](first_person.md)，场景尺寸与边界见[东京新宿区](../player-guide.md#东京新宿区)。
 
-`AppState` 是应用运行状态的唯一来源。暂停保留场景实体和持有关系，返回主菜单时通过 `DespawnOnEnter(AppState::MainMenu)` 清理场景根，视觉子树沿 `ChildOf` 清理；再次开始创建新场景。
+建筑加载在 `Running` 的 `Update` 按人物位置安排本地读取。每个发布的瓦片同时提供渲染和静态碰撞，远离后随其实体释放。暂停保留已加载建筑，回到主菜单清理瓦片根与未完成的加载任务。[地图资产](../assets/shinjuku.md)
+
+`AppState` 是应用运行状态的唯一来源。暂停保留场景实体和持有关系，返回主菜单时通过 `DespawnOnEnter(AppState::MainMenu)` 清理场景根，后代实体沿 `ChildOf` 清理；再次开始创建新场景。
 
 ```mermaid
 stateDiagram-v2

@@ -1,7 +1,16 @@
-//! 用 BSN 装配纯色地面、玩家与可搬方块，所有会话实体返回主菜单时清理。
+//! 用 BSN 装配新宿区、玩家与可搬方块，所有会话实体返回主菜单时清理。
 
-use avian3d::prelude::{Collider, RigidBody};
+mod grid;
+mod map_land_cover;
+mod map_roads;
+mod overview;
+mod plateau_tiles;
+mod shinjuku;
+
 use bevy::prelude::*;
+pub(crate) use map_land_cover::MapArea;
+pub(crate) use overview::MapOverview;
+use shinjuku::{ShinjukuAssets, ShinjukuMap, prepare_shinjuku};
 
 use crate::{
     character::{Character, CharacterIntent, CharacterMotion, character_body},
@@ -9,22 +18,31 @@ use crate::{
         CameraTarget, ControlsCamera, FirstPersonCamera, MouseLookState, PlayerId,
         spawn_keyboard_controller,
     },
-    game_flow::AppState,
+    game_flow::{AppState, gameplay_running},
     item_interaction::{CarryGrip, Item, Pickable, item_body},
-    physics::world_collision_layers,
     settings::PrototypeConfig,
 };
 
-const GROUND_SIZE_M: f32 = 40.0;
-const GROUND_THICKNESS_M: f32 = 1.0;
 const PLAYER_SPAWN_LIFT_M: f32 = 0.03;
+// 新宿中央公园的空地避开建筑占地，方块保持在玩家附近。
+const PLAYER_START_XZ: Vec2 = Vec2::new(32.0, -14.0);
+const ITEM_START_XZ: [Vec2; 3] = [
+    Vec2::new(32.0, -15.3),
+    Vec2::new(30.7, -17.0),
+    Vec2::new(33.3, -17.0),
+];
 
-/// 直接由几何体生成灰盒会话，不等待外部模型或地图加载。
+/// 准备本地地图网格，开始会话时装配街区和玩法实体。
 pub(crate) struct SceneAssemblyPlugin;
 
 impl Plugin for SceneAssemblyPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "acceptance-test")]
+        app.register_type::<shinjuku::MapEdge>()
+            .register_type::<plateau_tiles::StreamedBuildingTile>();
+
         app.init_resource::<PrototypeConfig>()
+            .init_resource::<ShinjukuAssets>()
             .insert_resource(ClearColor(Color::srgb(0.12, 0.14, 0.17)))
             .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,
@@ -33,45 +51,40 @@ impl Plugin for SceneAssemblyPlugin {
             })
             .add_systems(
                 Startup,
-                spawn_session.run_if(not(resource_exists::<State<AppState>>)),
+                (
+                    prepare_shinjuku,
+                    spawn_session
+                        .run_if(not(resource_exists::<State<AppState>>))
+                        .run_if(resource_exists::<ShinjukuMap>),
+                )
+                    .chain(),
             )
             // 仅新会话离开主菜单时生成；暂停恢复保留实体与现有物理状态。
-            .add_systems(OnExit(AppState::MainMenu), spawn_session);
+            .add_systems(
+                OnExit(AppState::MainMenu),
+                spawn_session.run_if(resource_exists::<ShinjukuMap>),
+            )
+            .add_systems(
+                Update,
+                plateau_tiles::stream_buildings.run_if(gameplay_running),
+            );
     }
 }
 
 fn spawn_session(
     mut commands: Commands,
     config: Res<PrototypeConfig>,
+    map: Res<ShinjukuMap>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let ground_mesh = meshes.add(Cuboid::new(
-        GROUND_SIZE_M,
-        GROUND_THICKNESS_M,
-        GROUND_SIZE_M,
-    ));
-    let ground_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.32, 0.35, 0.39),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
-    let ground_transform =
-        Transform::from_xyz(0.0, config.ground_y - GROUND_THICKNESS_M * 0.5, 0.0);
-    let ground = commands
-        .spawn_scene(bsn! {
-            Name("Greybox ground")
-            DespawnOnEnter::<AppState>(AppState::MainMenu)
-            Mesh3d(ground_mesh)
-            MeshMaterial3d::<StandardMaterial>(ground_material)
-            ground_transform
-            RigidBody::Static
-            Collider::cuboid(GROUND_SIZE_M, GROUND_THICKNESS_M, GROUND_SIZE_M)
-            world_collision_layers()
-        })
-        .id();
+    let ground = map.spawn(&mut commands, config.ground_y);
 
-    let player_position = Vec3::new(0.0, config.ground_y + PLAYER_SPAWN_LIFT_M, 2.0);
+    let player_position = Vec3::new(
+        PLAYER_START_XZ.x,
+        map.player_floor + config.ground_y + PLAYER_SPAWN_LIFT_M,
+        PLAYER_START_XZ.y,
+    );
     let character = commands
         .spawn_scene(bsn! {
             Name("Player")
@@ -116,10 +129,10 @@ fn spawn_session(
     let carry_grip = CarryGrip {
         offset: config.hold_offset + Vec3::Y * config.item_half_height,
     };
-    for (index, (x, z, color)) in [
-        (0.0, 0.7, Color::srgb(0.75, 0.76, 0.78)),
-        (-1.3, -1.0, Color::srgb(0.50, 0.54, 0.58)),
-        (1.3, -1.0, Color::srgb(0.65, 0.67, 0.70)),
+    for (index, color) in [
+        Color::srgb(0.75, 0.76, 0.78),
+        Color::srgb(0.50, 0.54, 0.58),
+        Color::srgb(0.65, 0.67, 0.70),
     ]
     .into_iter()
     .enumerate()
@@ -129,7 +142,12 @@ fn spawn_session(
             perceptual_roughness: 1.0,
             ..default()
         });
-        let position = Vec3::new(x, config.ground_y + config.item_half_height, z);
+        let xz = ITEM_START_XZ[index];
+        let position = Vec3::new(
+            xz.x,
+            map.item_floors[index] + config.ground_y + config.item_half_height,
+            xz.y,
+        );
         let item = commands
             .spawn_scene(bsn! {
                 Name({format!("Greybox cube {}", index + 1)})
@@ -149,7 +167,7 @@ fn spawn_session(
 
     let daylight = commands
         .spawn_scene(bsn! {
-            Name("Greybox daylight")
+            Name("Shinjuku daylight")
             DespawnOnEnter::<AppState>(AppState::MainMenu)
             DirectionalLight { illuminance: 12_000.0, shadow_maps_enabled: true }
             Transform::from_xyz(6.0, 10.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y)
@@ -157,7 +175,7 @@ fn spawn_session(
         .id();
     info!(target: "demo::scene", ?ground, ?character, ?controller, ?camera, ?daylight,
         position = ?player_position, ground_y = config.ground_y,
-        reason = "session_started", "Greybox session spawned");
+        reason = "session_started", "Shinjuku session spawned");
 }
 
 #[cfg(test)]

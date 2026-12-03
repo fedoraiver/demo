@@ -2,6 +2,9 @@
 
 mod backdrop;
 mod lifecycle;
+mod map;
+mod map_layout;
+mod map_relief;
 mod navigation;
 mod pages;
 mod pointer;
@@ -16,6 +19,8 @@ mod tests;
 mod theme;
 mod volume;
 mod widgets;
+
+pub(crate) use map::MapOverlay;
 
 use bevy::{picking::hover::Hovered, prelude::*, ui_widgets::Button};
 
@@ -157,6 +162,7 @@ impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
         register_menu(app);
         backdrop::register(app);
+        map::register(app);
     }
 }
 

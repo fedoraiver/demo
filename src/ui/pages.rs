@@ -569,8 +569,14 @@ pub(super) fn help_page(theme: &UiTheme) -> impl Scene + use<> {
                 flex_shrink: 0.0,
             }
             Children [
-                @label(theme, "Move, jump and carry objects to test the scene.", 19.0, INK)
+                Name("Exploration controls")
+                column(5.0 * scale)
                 Node { flex_grow: 1.0 }
+                Children [
+                    @help_hint(theme, "Alt", "Ghost mode. WASD to fly, Space up, Ctrl down")
+                    --
+                    @help_hint(theme, "M", "Toggle the district map")
+                ]
                 --
                 @small_button(theme, "Back", UiAction::Back, 0)
             ]
