@@ -6,7 +6,7 @@
 
 `GameSettings` 及其字段类型始终派生反射，供 Bevy 原生 `SettingsPlugin` 加载和保存。Bevy 自动注册反射类型，设置插件在构建阶段加载 `game` 设置组。范围校验由字段的 Serde 转换负责，越界值回退到对应默认值并记录警告。
 
-`Apply` 校验草稿后更新运行中的 `GameSettings`，再提交 `SaveSettingsSync::Always`。Bevy 同步保存并记录写入错误。音量的 `SetVolume` 只更新草稿，`FinishVolumeEdit` 在释放且数值改变时汇总反馈。配置路径、默认值和菜单步进见[设置](../player-guide.md#设置)。
+`Apply` 校验草稿后更新运行中的 `GameSettings`，再提交 `SaveSettingsSync::Always`。Bevy 同步保存。写入失败时记录错误，当次会话继续使用已应用的值。配置路径、默认值和菜单步进见[设置](../player-guide.md#设置)。
 
 灵敏度草稿保存原始输入文本和未修改时的角速度。切换分类保留未完成文本，应用其他字段时沿用未修改的角速度。有效的新值按 `0.01` 单位量化后换算为配置中的弧度/像素。
 

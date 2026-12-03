@@ -4,9 +4,9 @@
 
 ## 菜单状态与请求
 
-`MenuState` 管理页面、分类、返回来源与提示；`MenuFocus` 保存可操作按钮序号，`MenuInputSource` 区分鼠标与导航来源。设置和帮助切换页面，不改变其主菜单或暂停来源。`SettingsDraft` 在分类间保留，`Apply` 校验通过后才替换运行中的 `GameSettings`。保存与返回规则见[设置](../player-guide.md#设置)。
+`MenuState` 管理页面、分类、返回来源与提示。`MenuFocus` 保存可操作按钮序号，`MenuInputSource` 区分鼠标与导航来源。设置和帮助保留打开它们的主菜单或暂停页面。设置分类共用一份 `SettingsDraft`，返回时从当前设置重置草稿。 [设置草稿与持久化](settings.md#设置草稿与持久化)
 
-菜单控制者的高优先级 `MenuContext` 使用 `require_reset`；动作与绑定通过 BSN `Actions<Context>` 和 `Bindings` 声明，随控制者一起清理。键盘、手柄与原生 `PointerPress` 主键消息均产生 `UiRequest`。按钮使用 `bevy::ui_widgets::Button`，`Hovered` 表达悬停，`Pressed` 与项目 `PrimaryPress` 区分原生任意键按压和主键来源；原生键盘 `Activate` 不进入请求，避免与 Enhanced Input 重复。集中入口每帧接受一项语义请求，连续滑条采样合并，返回优先于同帧采样，最终数值与释放反馈一并处理。
+菜单控制者的高优先级 `MenuContext` 使用 `require_reset`。动作与绑定通过 BSN `Actions<Context>` 和 `Bindings` 声明，随控制者一起清理。键盘、手柄和普通按钮的原生主键点击产生 `UiRequest`。鼠标操作滑条走采样路径，点击数字框由原生焦点处理。按钮使用 `bevy::ui_widgets::Button`，`Hovered` 表达悬停，`Pressed` 与项目 `PrimaryPress` 区分原生任意键按压和主键来源。原生键盘 `Activate` 不进入请求，避免与 Enhanced Input 重复。集中入口每帧接受一项语义请求，连续滑条采样合并，返回优先于同帧采样，最终数值与释放反馈一并处理。
 
 请求在 `PreUpdate` 的 `EnhancedInputSystems::Trigger` 后消费，确保动作 Observer 已写入请求，随后进入 `StateTransition`。`Update` 先重建并销毁旧页面，再消费缓冲的 `PointerPress`；从原始命中沿 `ChildOf` 查找仍存活的菜单按钮，同帧按下并释放也保留点击，右键与中键不生成请求。鼠标请求留到下一次 `PreUpdate` 消费，避免旧页面返回动作穿透。样式统一读取输入来源、焦点与交互，具体契约见[菜单高亮](#菜单高亮)。
 

@@ -14,6 +14,6 @@ Rust 插件和 Python 驱动来自验收工具仓库的 `master` 分支。项目
 
 脚本共用[开局、相对鼠标位移与状态采样](../../scripts/acceptance/gameplay.py)，由[驱动](../../scripts/acceptance/driver.py)管理按键保持和释放。验收项可以通过原生 `world.insert_components` 为当前会话的角色同时准备 Avian `Position` 和 `LinearVelocity`，再等待物理位置、呈现位置和接地状态符合前置条件。场景行为继续由键鼠消息触发。
 
-脚本查询相机的离屏 `RenderTarget`，用 `world.observe+watch` 订阅 `ScreenshotCaptured`，随后用 `world.spawn_entity` 创建指向该图像的 `Screenshot`。事件传输图像尺寸、纹理格式、像素和请求实体。客户端按实体关联事件，将 RGBA8 或 BGRA8 像素编码为 PNG。菜单和玩法验收要求有可见内容，渲染准备期间只收到纯色图像时在时限内重新捕获。具体运行、退出、恢复及覆盖见[验收测试指南](../testing/README.md#自动化启动准备)。
+脚本查询相机的离屏 `RenderTarget`，用 `world.observe+watch` 订阅 `ScreenshotCaptured`，随后用 `world.spawn_entity` 创建指向该图像的 `Screenshot`。事件传输图像尺寸、纹理格式、像素和请求实体。客户端按实体关联事件，将 RGBA8 或 BGRA8 像素编码为 PNG。启用画面内容检查时，纯色图像会在时限内重新捕获。布局和可见性按各验收项判断。 [验收测试指南](../testing/README.md#自动化启动准备)
 
 截图事件异步到达。镜头与移动脚本在关键阶段的截图前后读取 BRP 状态，以两次采样核对截图期间的稳定性。采样覆盖的时点及观察要求见[人物移动与镜头验收](../testing/app-acceptance.md#人物移动与镜头)。

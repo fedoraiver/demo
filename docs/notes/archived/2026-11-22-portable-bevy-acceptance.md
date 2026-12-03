@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-[无窗验收](../implemented/2026-11-22-headless-brp-acceptance.md)已通过原生 Bevy BRP 驱动输入、读取状态和截图。Rust 插件沿用 `demo` 的默认 UI 相机标记，Python 驱动依赖游戏状态、设置结构和用例组织。其他 Bevy 项目需要提取通用机制后才能接入。
+[无窗验收](2026-11-22-headless-brp-acceptance.md)已通过原生 Bevy BRP 驱动输入、读取状态和截图。Rust 插件沿用 `demo` 的默认 UI 相机标记，Python 驱动依赖游戏状态、设置结构和用例组织。其他 Bevy 项目需要提取通用机制后才能接入。
 
 ## Decision
 

@@ -14,7 +14,7 @@ cargo run --locked
 
 运行资源随仓库保存在 [assets/](assets/)，请保留完整目录及路径结构。依赖版本以 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 为准。
 
-详细使用方式见 [玩家指南](docs/player-guide.md)，构建与发布方法见 [开发规范](docs/development.md#构建与调试)。
+详细使用方式见 [玩家指南](docs/player-guide.md)，构建与调试方法见 [开发规范](docs/development.md#构建与调试)。
 
 ## 文档
 

@@ -101,7 +101,7 @@ API 行为以对应版本的官方文档为准，示例必须匹配项目版本�
 - 提交标题遵循 Conventional Commits 格式 `<type>[optional scope]: <description>`；标题语言按用户明确要求或仓库现有惯例确定，`type` 和 `scope` 保留英文。
 - 提交正文统一使用中文，简洁说明具体改动、原因和必要影响；代码标识符、API 名称、文件路径及必要的英文术语保留原文。
 - 正文不写验证结果、测试数量、截图或临时记录位置，以及未运行、待验收、验证受阻等执行说明。新增测试、校验工具或验收文档属于改动，可描述其用途和覆盖范围。
-- 验证执行记录放在交付说明或对应 Issue／PR。
+- 按[开发记录约定](notes/README.md)记录验证结论并链接执行证据。
 - `BREAKING CHANGE`、`Refs`、`Closes` 等固定页脚标记保留原文；附带的自然语言说明使用中文。
 
 ## 游玩日志与调试
@@ -130,9 +130,11 @@ cargo build --locked
 cargo build --release --locked
 ```
 
-Windows 输出程序为 `target/release/demo.exe`。发布构建保留默认 panic 行为，便于正常清理资源和处理线程异常；两种构建模式的优化与调试参数以 [Cargo.toml](../Cargo.toml) 为准。
+Windows 输出程序为 `target/release/demo.exe`。发布包必须携带完整的 `assets/`。两种构建模式的优化与调试参数见 [Cargo.toml](../Cargo.toml)。
 
-`--locked` 确保使用提交的依赖锁定文件，需要变化时直接报错。构建参数以 Cargo 文件为准。发布包必须携带完整的 `assets/`。
+发布构建沿用默认的展开式 panic。会话日志的写入线程通过捕获 panic 反馈故障，Windows 窗口回调也在原生调用边界内捕获 panic。
+
+`--locked` 确保使用提交的依赖锁定文件，需要变化时直接报错。
 
 各应用共用[构建脚本](../apps/build.rs)，为 Windows MSVC 的开发、发布及测试程序嵌入 `Microsoft.Windows.Common-Controls` v6 清单。原生窗口策略按名称导入的 `GetWindowSubclass` 依赖该清单选择 v6 `comctl32.dll`，须按[验证指南](testing/window_policy.md#windows-msvc-链接产物)检查最终可执行文件。
 
@@ -170,4 +172,4 @@ Remove-Item Env:RUST_LOG -ErrorAction SilentlyContinue
 
 ## 文档维护
 
-面向人类文档的分层、内容归属、写作和验证规则见 [文档规范](AGENTS.md)。理解当前机制所需的局部约束与实现解释仍放在架构说明中；开发设计、已完成工作、决策动机、替代方案和取舍由 [Agent Notes](notes/README.md) 维护，供开发者查阅。事故复盘遵循 [postmortem 约定](postmortem/README.md)。这两类记录使用各自的独立规则。
+面向人类文档的分层、内容归属、写作和验证规则见 [文档规范](AGENTS.md)。理解当前机制所需的局部约束与实现解释仍放在架构说明中。开发过程记录按 [Agent Notes 约定](notes/README.md) 选择记录位置。事故复盘遵循 [postmortem 约定](postmortem/README.md)。

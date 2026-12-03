@@ -30,12 +30,12 @@ Each fact has one complete home. Elsewhere, summarize briefly and link there. Th
 | [testing/app-acceptance.md](testing/app-acceptance.md) | Objective application acceptance conditions, scripted evidence, coverage, and explicit implementation status | Run results, subjective approval, or duplicated test internals |
 | [assets/](assets/README.md) | Asset authoring, import and validation guides, event mappings, and source records | Runtime module architecture or duplicated machine-readable manifests and license evidence |
 | [domain.md](domain.md), [issue-tracker.md](issue-tracker.md), and [triage-labels.md](triage-labels.md) | Issue-tracker, label, and domain-reading conventions | Task progress or a second copy of domain architecture |
-| [Agent Notes](notes/README.md) | Development designs, completed work, choices and rationale, alternatives, consequences, and verification boundaries for developer review | Raw command logs or duplicated current runtime references |
+| [Agent Notes](notes/README.md) | Development plans, progress, decisions, and verification boundaries for work without a linked Issue | Raw command logs or duplicated current runtime references |
 | [postmortem/](postmortem/README.md) | Incident evidence, failure mechanisms, missed safeguards, and prevention | Feature proposals or the current runtime specification |
 | Skills (`.agents/skills/`) | Reusable workflows and specialized execution guidance | Product contracts or duplicated architecture |
-| Issues and PRs | Requirements discussion, task progress, investigation evidence, and individual validation results | The only copy of reusable guidance or durable decisions |
+| Issues and PRs | Issues hold the development record for linked work. PRs hold change reviews and merge evidence. | The only copy of reusable guidance or current project rules |
 
-The architecture overview introduces generic Bevy App mechanisms and indexes project modules. Game Flow owns project states, clocks, and cross-feature scheduling contracts; other module references own their local invariants and implementation constraints. Asset documentation lives under `docs/assets/`, while runtime resources, machine-readable metadata, and bundled license evidence remain under `assets/`. Development designs, completed work, decision motivation, rejected alternatives, and trade-offs belong in Agent Notes.
+The architecture overview introduces generic Bevy App mechanisms and indexes project modules. Game Flow owns project states, clocks, and cross-feature scheduling contracts; other module references own their local invariants and implementation constraints. Asset documentation lives under `docs/assets/`, while runtime resources, machine-readable metadata, and bundled license evidence remain under `assets/`.
 
 ## Writing rules
 
@@ -53,6 +53,6 @@ The architecture overview introduces generic Bevy App mechanisms and indexes pro
 
 - Adding or changing a feature or constraint does not by itself require a documentation change. Add documentation only for information future development needs that cannot be directly and reliably inferred from the repository. Update existing documentation when a change makes it inaccurate, and check commands, parameters, paths, and examples against current source and configuration.
 - When moving or deleting content, repair incoming links and remove duplicated or orphaned explanations.
-- Record individual execution results in the corresponding Issue or PR, following [Issue Tracking Conventions](issue-tracker.md).
+- Record validation conclusions and link evidence using the [development record rules](notes/README.md).
 - Maintain inline Mermaid diagrams with the accompanying prose and check them against source and Mermaid syntax.
 - For ordinary documentation changes, check facts, ownership, links, anchors, and formatting. Follow the [Testing Guide](testing/README.md) when additional validation is required.

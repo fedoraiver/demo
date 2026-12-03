@@ -2,7 +2,7 @@
 
 源码入口见 [session_log/](../../src/session_log/mod.rs)。
 
-`SessionLogPlugin::prepare()` 准备插件与 `SessionLogGuard`，目录、文件或线程准备失败时中止启动。该插件先于其他插件构建安装 panic hook 和日志层，记录 `Session started` 与版本。它统一安装日志层，`DefaultPlugins` 禁用内建 `LogPlugin`。
+`SessionLogPlugin::prepare()` 准备插件与 `SessionLogGuard`，目录、文件或线程准备失败时中止启动。各入口在 `DefaultPlugins` 和项目功能插件之前安装会话日志层和 panic hook，记录 `Session started` 与版本，并从 `DefaultPlugins` 禁用内建 `LogPlugin`。
 
 ## 后台输出
 
@@ -16,6 +16,6 @@
 
 panic hook 尽力记录错误，优先等待文件队列写完并调用 `sync_data`，然后调用原有 hook；不先等待可能阻塞的控制台。写入线程自身发生 panic 时由线程内部捕获并反馈，避免等待自己的队列。panic 日志通过已安装的 subscriber 输出，不能保证覆盖日志插件就绪前的异常或进程被强制终止的情况。慢写入端隔离与完整刷新回归见 [会话日志验证](../testing/session_log.md#会话日志无窗口验证)。
 
-设置插件在构建阶段记录已加载的玩家设置。玩法配置、固定模拟时步和检查器启用在 `Startup` 记录。这些记录读取实际配置，不依赖已生成的玩法实体。同一阶段的初始化日志没有统一顺序，缺失插件不会由其他模块代报。
+设置插件在构建阶段记录已加载的玩家设置。角色原型参数和固定模拟时步在 `Startup` 从运行时资源记录，检查器则记录自己的启用状态。初始化记录无需玩法实体就绪，同一阶段的日志顺序无保证。依赖版本以 [Cargo.lock](../../Cargo.lock) 为准。
 
 会话位置见 [玩家指南](../player-guide.md#会话日志)，过滤配置见 [日志排查](../development.md#日志排查)，真实会话的检查项见 [应用验收](../testing/app-acceptance.md#会话日志)。

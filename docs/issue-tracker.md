@@ -2,7 +2,7 @@
 
 本仓库的需求、缺陷和 PRD 记录在 [fedoraiver/demo 的 GitHub Issues](https://github.com/fedoraiver/demo/issues)。
 
-玩法设计的确认状态由 [游戏设计](game-design.md) 维护；具体需求与方案讨论、任务进度、缺陷及单次验证结果记录在对应 Issue 或 PR。
+玩法设计的确认状态由 [游戏设计](game-design.md) 维护。有对应 Issue 时，具体需求、方案讨论、决定、任务进度和验证结论记录在该 Issue，可引用 PR 检查或报告中的证据。变更评审记录在 PR。
 
 ## 类型标签
 
