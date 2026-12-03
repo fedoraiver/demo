@@ -34,6 +34,8 @@ Agent 可阅读代码、检查格式和编译，并执行最小 `App` / `World` 
 
 普通游戏的全部无窗口 Rust 测试使用 `cargo test --locked --lib`。测试必须验证实际行为和边界，不得借测试启动游戏。
 
+长期测试通过现有入口验证可观察的结果，包括仍需保证的错误处理、拒绝和清理。功能移除时安排的专项检查留作当次验证，结论写入 [开发记录](../notes/README.md)。
+
 | 范围 | 指南 |
 | --- | --- |
 | 状态与场景 | [game_flow](game_flow.md)、[scene_assembly](scene_assembly.md) |

@@ -238,34 +238,33 @@ mod initialization_tests {
         physics::GamePhysicsPlugin, settings::GameSettingsPlugin, settings::PrototypeConfig,
     };
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Feature {
-        Gameplay,
-        Settings,
-        Inspector,
-    }
-
     #[test]
     fn startup_logs_preserve_targets_and_config_and_run_once() {
-        let contents = capture_initialization_logs(None);
-        assert_initialization_logs(&contents, None);
-    }
-
-    #[test]
-    fn absent_feature_plugins_do_not_report_initialization() {
-        for omitted in [
-            Feature::Gameplay,
-            Feature::Settings,
-            #[cfg(feature = "inspector")]
-            Feature::Inspector,
-        ] {
-            let contents = capture_initialization_logs(Some(omitted));
-            assert_initialization_logs(&contents, Some(omitted));
+        const CHILD: &str = "DEMO_STARTUP_LOG_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let contents = capture_initialization_logs();
+            assert_initialization_logs(&contents);
+            return;
         }
+
+        // 和其他 Bevy 测试隔离 tracing 调用点，确保局部订阅器能收齐启动事件。
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "game_flow::tests::initialization_tests::startup_logs_preserve_targets_and_config_and_run_once",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("running 1 test"), "{stdout}");
     }
 
     /// 只安装必要的时间、输入消息和资产存储；WindowPlugin 不生成窗口，也不安装原生后端。
-    fn test_app(omitted: Option<Feature>) -> App {
+    fn test_app() -> App {
         let mut app = App::new();
         app.insert_resource(PrototypeConfig {
             move_speed: 7.0,
@@ -285,24 +284,21 @@ mod initialization_tests {
         ))
         .init_asset::<Image>()
         .init_asset::<Shader>()
-        // 启动日志不受菜单状态限制；停用逐帧玩法可独立测试缺少任一功能插件的装配。
+        // 在主菜单执行 Startup，避免日志测试推进逐帧玩法。
         .insert_resource(State::new(AppState::MainMenu))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+        .add_plugins((
+            GamePhysicsPlugin,
+            CharacterPlugin,
+            ItemInteractionPlugin,
+            GameSettingsPlugin,
+        ));
 
-        if omitted != Some(Feature::Gameplay) {
-            app.add_plugins((GamePhysicsPlugin, CharacterPlugin, ItemInteractionPlugin));
-        }
-        if omitted != Some(Feature::Settings) {
-            app.add_plugins(GameSettingsPlugin);
-        }
         #[cfg(feature = "inspector")]
-        if omitted != Some(Feature::Inspector) {
+        {
             app.add_plugins(InspectorPlugin);
             assert!(app.is_plugin_added::<EguiPlugin>());
             assert!(app.is_plugin_added::<WorldInspectorPlugin>());
-        } else {
-            assert!(!app.is_plugin_added::<EguiPlugin>());
-            assert!(!app.is_plugin_added::<WorldInspectorPlugin>());
         }
 
         // 功能注册保留已有资源，Startup 则必须读取注册完成后的最终资源值。
@@ -335,7 +331,7 @@ mod initialization_tests {
     }
 
     /// 不直接调用日志函数：注册真实插件并执行多次完整 update，检查不会提前或重复输出。
-    fn capture_initialization_logs(omitted: Option<Feature>) -> String {
+    fn capture_initialization_logs() -> String {
         let directory = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("../../tmp/initialization-log-tests");
         fs::create_dir_all(&directory).unwrap();
@@ -347,7 +343,7 @@ mod initialization_tests {
             .finish();
 
         tracing::subscriber::with_default(subscriber, || {
-            let mut app = test_app(omitted);
+            let mut app = test_app();
             let before_startup = fs::read_to_string(&path).unwrap();
             for message in [
                 "Prototype gameplay initialized",
@@ -374,10 +370,9 @@ mod initialization_tests {
         contents
     }
 
-    fn assert_initialization_logs(contents: &str, omitted: Option<Feature>) {
-        for (feature, target, message, fields) in [
+    fn assert_initialization_logs(contents: &str) {
+        for (target, message, fields) in [
             (
-                Feature::Gameplay,
                 "demo::gameplay",
                 "Prototype gameplay initialized",
                 vec![
@@ -399,7 +394,6 @@ mod initialization_tests {
                     "character_radius: 0.32",
                     "item_mass: 3.0",
                     "physics_engine=\"avian3d\"",
-                    "physics_version=\"0.7.0\"",
                     "character_body=\"dynamic\"",
                     "item_body=\"dynamic_free_shared_held\"",
                     "grip_mode=\"shared_body\"",
@@ -407,13 +401,12 @@ mod initialization_tests {
                 ],
             ),
             (
-                Feature::Settings,
                 "demo::settings",
                 "Fixed simulation timestep initialized",
                 vec!["simulation_hz=4"],
             ),
+            #[cfg(feature = "inspector")]
             (
-                Feature::Inspector,
                 "demo::inspector",
                 "World inspector enabled",
                 vec![
@@ -426,16 +419,11 @@ mod initialization_tests {
                 .lines()
                 .filter(|line| line.contains(message))
                 .collect();
-            let enabled = feature != Feature::Inspector || cfg!(feature = "inspector");
-            let expected_count = usize::from(enabled && omitted != Some(feature));
             assert_eq!(
                 records.len(),
-                expected_count,
-                "Unexpected {feature:?} startup log count: {contents}"
+                1,
+                "Unexpected startup log count for {message}: {contents}"
             );
-            if expected_count == 0 {
-                continue;
-            }
             let record = records[0];
             assert!(
                 record.contains("INFO") && record.contains(target),

@@ -76,11 +76,12 @@ fn log_plugin_records_session_lifecycle() {
         .collect();
     assert_eq!(paths.len(), 1);
     let contents = fs::read_to_string(&paths[0]).unwrap();
+    let startup = contents
+        .lines()
+        .find(|line| line.contains("Session started"))
+        .expect("Missing Session started record");
+    assert!(startup.contains(" session_id="), "{startup}");
     for expected in [
-        "Session started",
-        "version=",
-        "bevy_version=",
-        "session_id=",
         "Test engine initialized",
         "Feature plugin built after session logging",
         "reason=\"plugin_build\"",

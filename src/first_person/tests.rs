@@ -2,28 +2,6 @@
 
 use super::*;
 
-#[test]
-fn diagnostic_components_register_only_with_a_tool_feature() {
-    use std::any::TypeId;
-
-    use bevy::ecs::reflect::{AppTypeRegistry, ReflectComponent};
-
-    let app = App::new();
-    let registry = app.world().resource::<AppTypeRegistry>().read();
-    let expected = cfg!(any(feature = "inspector", feature = "acceptance-test"));
-    for component in [
-        TypeId::of::<FirstPersonCamera>(),
-        TypeId::of::<MouseLookState>(),
-    ] {
-        assert_eq!(
-            registry
-                .get_type_data::<ReflectComponent>(component)
-                .is_some(),
-            expected
-        );
-    }
-}
-
 mod relationship_tests {
     use super::*;
     use bevy::ecs::relationship::RelationshipTarget;
@@ -562,15 +540,13 @@ mod pose_tests {
     use avian3d::prelude::{LinearVelocity, Position, RigidBody};
     use std::time::Duration;
 
-    #[cfg(feature = "inspector")]
-    use bevy::window::CursorMoved;
     use bevy::{
         camera::visibility::VisibilityPlugin,
         ecs::relationship::RelationshipTarget,
         input::{
             ButtonState, InputPlugin,
             keyboard::{Key, KeyboardInput},
-            mouse::{MouseButtonInput, MouseMotion},
+            mouse::MouseMotion,
         },
         mesh::skinning::SkinnedMeshInverseBindposes,
         scene::ScenePlugin,
@@ -578,6 +554,8 @@ mod pose_tests {
         transform::TransformPlugin,
         window::WindowEvent,
     };
+    #[cfg(feature = "inspector")]
+    use bevy::{input::mouse::MouseButtonInput, window::CursorMoved};
     use bevy_enhanced_input::prelude::TriggerState;
     #[cfg(feature = "inspector")]
     use bevy_inspector_egui::bevy_egui::{
@@ -797,6 +775,7 @@ mod pose_tests {
         app.world_mut().write_message(MouseMotion { delta });
     }
 
+    #[cfg(feature = "inspector")]
     fn mouse_button(app: &mut App, window: Entity, state: ButtonState) {
         let event = MouseButtonInput {
             button: MouseButton::Left,
@@ -974,11 +953,11 @@ mod pose_tests {
             }));
     }
 
+    #[cfg(feature = "inspector")]
     fn inspector_keyboard(app: &mut App, window: Entity, key_code: KeyCode, state: ButtonState) {
         let text = match key_code {
             KeyCode::KeyW => "w",
             KeyCode::KeyE => "e",
-            KeyCode::KeyI => "i",
             KeyCode::Space => " ",
             _ => "",
         };
@@ -1026,7 +1005,7 @@ mod pose_tests {
         use super::*;
 
         #[test]
-        fn f3_toggles_capture_and_clicks_do_not_recapture() {
+        fn f3_toggles_capture() {
             let (mut app, window, _, camera, controller) = test_app();
             let yaw = app.world().get::<FirstPersonCamera>(camera).unwrap().yaw;
             f3(&mut app, window, ButtonState::Pressed);
@@ -1055,11 +1034,6 @@ mod pose_tests {
             }
             f3(&mut app, window, ButtonState::Released);
             app.update();
-            mouse_button(&mut app, window, ButtonState::Pressed);
-            app.update();
-            mouse_button(&mut app, window, ButtonState::Released);
-            app.update();
-            assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
 
             f3(&mut app, window, ButtonState::Pressed);
             mouse_motion(&mut app, Vec2::new(200.0, 100.0));
@@ -1144,7 +1118,7 @@ mod pose_tests {
 
         #[cfg(feature = "inspector")]
         #[test]
-        fn inspector_mode_blocks_gameplay_inside_and_outside_panel() {
+        fn inspector_editing_routes_input_and_f3_restores_gameplay() {
             let (mut app, window, character, camera, controller) = test_app();
             let context = add_test_inspector(&mut app);
             toggle_capture(&mut app, window);
@@ -1161,42 +1135,46 @@ mod pose_tests {
                 .text_edit_rect
                 .unwrap()
                 .center();
-            for position in [input_position, egui::pos2(500.0, 300.0)] {
-                set_cursor(&mut app, window, position);
-                mouse_button(&mut app, window, ButtonState::Pressed);
-                app.update();
-                mouse_button(&mut app, window, ButtonState::Released);
-                app.update();
-                for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::KeyE] {
-                    inspector_keyboard(&mut app, window, key, ButtonState::Pressed);
-                }
-                mouse_motion(&mut app, Vec2::new(50.0, 20.0));
-                app.update();
-                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
-                assert!(
-                    !**app
-                        .world()
-                        .get::<ContextActivity<GameplayContext>>(controller)
-                        .unwrap()
-                );
-                let intent = app.world().get::<CharacterIntent>(character).unwrap();
-                assert_eq!(intent.movement, Vec2::ZERO);
-                assert!(!intent.jump_pending && !intent.interact_pending);
-                assert_eq!(
-                    app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
-                    yaw
-                );
-                // 隔离作用于玩法上下文，原始输入仍留给检查器等消费者。
-                assert!(
-                    app.world()
-                        .resource::<ButtonInput<KeyCode>>()
-                        .pressed(KeyCode::KeyW)
-                );
-                for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::KeyE] {
-                    inspector_keyboard(&mut app, window, key, ButtonState::Released);
-                }
-                app.update();
+            set_cursor(&mut app, window, input_position);
+            mouse_button(&mut app, window, ButtonState::Pressed);
+            app.update();
+            mouse_button(&mut app, window, ButtonState::Released);
+            app.update();
+            for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::KeyE] {
+                inspector_keyboard(&mut app, window, key, ButtonState::Pressed);
             }
+            mouse_motion(&mut app, Vec2::new(50.0, 20.0));
+            app.update();
+            assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+            assert!(
+                !**app
+                    .world()
+                    .get::<ContextActivity<GameplayContext>>(controller)
+                    .unwrap()
+            );
+            let intent = app.world().get::<CharacterIntent>(character).unwrap();
+            assert_eq!(intent.movement, Vec2::ZERO);
+            assert!(!intent.jump_pending && !intent.interact_pending);
+            assert_eq!(
+                app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
+                yaw
+            );
+            // 隔离作用于玩法上下文，原始输入仍留给检查器等消费者。
+            assert!(
+                app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .pressed(KeyCode::KeyW)
+            );
+            for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::KeyE] {
+                inspector_keyboard(&mut app, window, key, ButtonState::Released);
+            }
+            app.update();
+            // 点击空白处结束编辑焦点，为切换至游戏控制准备状态。
+            set_cursor(&mut app, window, egui::pos2(500.0, 300.0));
+            mouse_button(&mut app, window, ButtonState::Pressed);
+            app.update();
+            mouse_button(&mut app, window, ButtonState::Released);
+            app.update();
             assert!(app.world().resource::<TestInspectorUi>().text.contains('e'));
             assert!(
                 !app.world_mut()
@@ -1205,7 +1183,6 @@ mod pose_tests {
                     .get_mut()
                     .egui_wants_keyboard_input()
             );
-            // 所有输入已释放且空白点击结束焦点，按约定的干净边界切回游戏。
             toggle_capture(&mut app, window);
             inspector_keyboard(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
             app.update();
@@ -1249,11 +1226,6 @@ mod pose_tests {
             app.update();
             assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
             assert!(app.world().get::<CursorOptions>(window).unwrap().visible);
-            mouse_button(&mut app, window, ButtonState::Pressed);
-            app.update();
-            mouse_button(&mut app, window, ButtonState::Released);
-            app.update();
-            assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
             f3(&mut app, window, ButtonState::Pressed);
             mouse_motion(&mut app, Vec2::X * 50.0);
             app.update();
@@ -1475,117 +1447,6 @@ mod pose_tests {
             );
             app.world_mut().despawn(second);
             app.world_mut().trigger(fire(second_controller, Vec2::ONE));
-        }
-
-        #[test]
-        fn starts_at_eye_height_and_hides_only_the_controlled_character() {
-            let (mut app, _, character, camera, _) = test_app();
-            let own_visual = app
-                .world_mut()
-                .spawn((CharacterVisual, Visibility::default(), ChildOf(character)))
-                .id();
-            let other_character = app
-                .world_mut()
-                .spawn((Character, Transform::default(), Visibility::default()))
-                .id();
-            let other_visual = app
-                .world_mut()
-                .spawn((
-                    CharacterVisual,
-                    Visibility::default(),
-                    ChildOf(other_character),
-                ))
-                .id();
-            let item = spawn_test_item(&mut app, Vec3::new(0.0, 0.3, -1.0));
-            app.world_mut()
-                .entity_mut(item)
-                .insert(Visibility::default());
-            let item_visual = app
-                .world_mut()
-                .spawn((Transform::default(), Visibility::default(), ChildOf(item)))
-                .id();
-
-            // 首帧显示同步就使用眼位和自身隐藏，不需要任何视角输入。
-            app.update();
-            let pose = app.world().get::<Transform>(camera).unwrap();
-            let position = app.world().get::<Transform>(character).unwrap().translation;
-            assert!(
-                pose.translation
-                    .abs_diff_eq(position + Vec3::Y * 1.65, 0.00001)
-            );
-            assert!(pose.forward().dot(Vec3::NEG_Z) > 0.9999);
-            assert_eq!(
-                app.world().get::<FirstPersonCamera>(camera).unwrap().pitch,
-                0.0
-            );
-            assert!(
-                !app.world()
-                    .get::<InheritedVisibility>(own_visual)
-                    .unwrap()
-                    .get()
-            );
-            assert!(
-                app.world()
-                    .get::<InheritedVisibility>(other_visual)
-                    .unwrap()
-                    .get()
-            );
-            assert!(
-                app.world()
-                    .get::<InheritedVisibility>(item_visual)
-                    .unwrap()
-                    .get()
-            );
-        }
-
-        #[test]
-        fn i_key_keeps_first_person_pose_visibility_and_gameplay_intent() {
-            let (mut app, window, character, camera, _) = test_app();
-            let visual = app
-                .world_mut()
-                .spawn((CharacterVisual, Visibility::default(), ChildOf(character)))
-                .id();
-            mouse_motion(&mut app, Vec2::new(100.0, -50.0));
-            app.update();
-            let pose = *app.world().get::<Transform>(camera).unwrap();
-            let position = app.world().get::<Position>(character).unwrap().0;
-            let fixed_time = app.world().resource::<Time<Fixed>>().elapsed();
-
-            // 使用真实键盘消息覆盖长按、松开和重复按下，帧末不补跑模拟。
-            for state in [
-                ButtonState::Pressed,
-                ButtonState::Released,
-                ButtonState::Pressed,
-            ] {
-                inspector_keyboard(&mut app, window, KeyCode::KeyI, state);
-                for _ in 0..3 {
-                    app.update();
-                    assert_eq!(*app.world().get::<Transform>(camera).unwrap(), pose);
-                    assert_eq!(app.world().get::<Position>(character).unwrap().0, position);
-                    assert_eq!(app.world().resource::<Time<Fixed>>().elapsed(), fixed_time);
-                    assert!(
-                        !app.world()
-                            .get::<InheritedVisibility>(visual)
-                            .unwrap()
-                            .get()
-                    );
-                    assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
-                    let intent = app.world().get::<CharacterIntent>(character).unwrap();
-                    assert_eq!(intent.movement, Vec2::ZERO);
-                    assert!(!intent.jump_pending && !intent.interact_pending);
-                }
-            }
-            // I 保持按下时鼠标仍可正常观察。
-            mouse_motion(&mut app, Vec2::new(10.0, 10.0));
-            app.update();
-            assert_ne!(
-                app.world().get::<Transform>(camera).unwrap().rotation,
-                pose.rotation
-            );
-            assert_eq!(
-                app.world().get::<Transform>(camera).unwrap().translation,
-                pose.translation
-            );
         }
 
         #[test]

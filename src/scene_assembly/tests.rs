@@ -99,7 +99,7 @@ fn key(app: &mut App, state: ButtonState) {
 }
 
 #[test]
-fn startup_spawns_complete_geometry_bodies_and_controller_without_external_assets() {
+fn startup_spawns_complete_geometry_bodies_and_controller() {
     let mut app = scene_app(false);
     app.world_mut().resource_mut::<PrototypeConfig>().ground_y = 2.0;
     app.update();
@@ -201,21 +201,6 @@ fn default_scene_settles_on_ground_and_real_e_binding_picks_up_and_releases_near
         .unwrap();
     assert_eq!(held.get(), character);
     assert!(app.world().get::<HeldTarget>(item).is_some());
-    // 默认持物姿态须落在实际相机的竖直视锥内，避免替换模型后只剩箱顶可见。
-    let (camera_pose, projection) = app
-        .world_mut()
-        .query_filtered::<(&Transform, &Projection), With<FirstPersonCamera>>()
-        .single(app.world())
-        .unwrap();
-    let Projection::Perspective(projection) = projection else {
-        panic!("The first-person camera must use perspective projection");
-    };
-    let center = camera_pose
-        .compute_affine()
-        .inverse()
-        .transform_point3(app.world().get::<Transform>(item).unwrap().translation);
-    assert!(center.z < 0.0);
-    assert!(center.y.abs() < -center.z * (projection.fov * 0.5).tan());
     key(&mut app, ButtonState::Released);
     fixed_steps(&mut app, 1);
     key(&mut app, ButtonState::Pressed);

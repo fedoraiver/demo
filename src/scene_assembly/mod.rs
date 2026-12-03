@@ -19,7 +19,7 @@ const GROUND_SIZE_M: f32 = 40.0;
 const GROUND_THICKNESS_M: f32 = 1.0;
 const PLAYER_SPAWN_LIFT_M: f32 = 0.03;
 
-/// 直接由几何体生成灰盒会话，不等待外部模型或地图加载。
+/// 直接由几何体生成灰盒会话。
 pub(crate) struct SceneAssemblyPlugin;
 
 impl Plugin for SceneAssemblyPlugin {

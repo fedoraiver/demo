@@ -10,7 +10,7 @@ from menu import pause
 
 
 CASES = {
-    "LOG-01.session_start": "会话日志开始记录中的 ID、路径和版本对应本次进程。",
+    "LOG-01.session_start": "会话日志开始记录中的 ID 与文件名对应本次进程。",
     "LOG-04.two_scene_assemblies": "开始和重新开始各记录一次场景与三个不同方块，暂停恢复无额外装配。",
     "LOG-02.initialization_once": "玩法、固定时步和帧率的初始化各记录一次。",
     "LOG-03.fixed_configuration": "固定模拟启动日志为约 60 Hz，帧率日志对应当前设置。",
@@ -67,11 +67,10 @@ def exercise(game):
         assert_that(len(starts) == 1 and starts[0]["level"] == "INFO" and "\x1b[" not in contents,
                     "日志启动记录缺失、重复或含颜色控制字符")
         start = starts[0]
-        logged_path = re.search(r"\spath=(.*?)\sversion=", start["body"])
-        assert_that(field(start, "session_id") == first_id and field(start, "version")
-                    and field(start, "bevy_version") and logged_path
-                    and Path(logged_path[1]).name == first_path.name,
-                    "日志开始记录中的会话 ID、路径或版本与运行不符")
+        logged_path = field(start, "path")
+        assert_that(field(start, "session_id") == first_id
+                    and logged_path and Path(logged_path).name == first_path.name,
+                    "日志开始记录中的会话 ID 或文件名与运行不符")
 
     with game.case("LOG-04.two_scene_assemblies") as evidence:
         first = start_session(game)
