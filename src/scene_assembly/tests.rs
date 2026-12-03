@@ -324,7 +324,7 @@ fn player_lands_and_can_pick_up_and_release_the_nearest_cube() {
 }
 
 #[test]
-fn map_contains_building_footprints_and_projects_equal_distances_equally() {
+fn map_shares_projection_and_publishes_each_feature_palette() {
     let mut app = scene_app(false);
     app.update();
     let world = app.world();
@@ -365,6 +365,78 @@ fn map_contains_building_footprints_and_projects_equal_distances_equally() {
             .count()
             > 10_000
     );
+    let ground = MapOverview::background_color().to_srgba().to_u8_array();
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .filter(|&pixel| pixel != building && pixel != ground)
+            .count()
+            > 1_000
+    );
+    let meshes = world.resource::<Assets<Mesh>>();
+    let surface = meshes.get(&overview.relief.terrain).unwrap();
+    let surface_positions = surface
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    assert_eq!(surface_positions.len(), 4);
+    assert!(surface_positions.iter().all(|position| position[1] == 0.0));
+    let Some(VertexAttributeValues::Float32x2(surface_uvs)) =
+        surface.attribute(Mesh::ATTRIBUTE_UV_0)
+    else {
+        panic!("Map surface is missing its world-aligned UVs");
+    };
+    let (image_min, span) = MapOverview::image_bounds(world.resource::<ShinjukuMap>().bounds);
+    for (&[x, _, z], uv) in surface_positions.iter().zip(surface_uvs) {
+        let expected_uv = (Vec2::new(x, z) - image_min) / span;
+        assert!(expected_uv.abs_diff_eq(Vec2::from_array(*uv), 0.00001));
+    }
+    let roads = meshes.get(overview.road_mesh.as_ref().unwrap()).unwrap();
+    assert!(roads.count_vertices() > 1_000);
+    assert!(roads.attribute(Mesh::ATTRIBUTE_COLOR).is_some());
+    let road_positions = roads
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    assert!(
+        road_positions
+            .iter()
+            .all(|position| (0.0..1.0).contains(&position[1]))
+    );
+    assert!(
+        images
+            .get(overview.relief.terrain_texture.as_ref().unwrap())
+            .is_some()
+    );
+    for area in [MapArea::Park, MapArea::Woods, MapArea::Water] {
+        let color = area.legend_color().to_srgba().to_u8_array();
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .filter(|&pixel| pixel == color)
+                .count()
+                > 100
+        );
+    }
+
+    let buildings = overview.relief.load_buildings().unwrap();
+    let building_positions = buildings
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    assert!(building_positions.iter().any(|position| position[1] > 75.0));
+    let Some(VertexAttributeValues::Float32x4(colors)) = buildings.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        panic!("Map buildings are missing height-band vertex colors");
+    };
+    let palette = colors
+        .iter()
+        .map(|color| color.map(f32::to_bits))
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(palette.len(), 4);
 }
 
 #[test]

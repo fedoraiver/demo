@@ -14,13 +14,17 @@ use serde::Deserialize;
 use super::{
     ITEM_START_XZ, PLAYER_START_XZ,
     grid::{GridProjection, meter_grid_texture},
-    overview::MapOverview,
+    map_land_cover::{MapArea, MapLandCover},
+    map_roads::RoadNetwork,
+    overview::{MapOverview, MapReliefSource},
     plateau_tiles::{BuildingTiles, PlateauChunk, PlateauTile},
 };
 use crate::{game_flow::AppState, physics::world_collision_layers};
 
 const PACK_VERSION: u32 = 1;
 const BUILDING_EXTENT_MARGIN_M: f32 = 25.0;
+// 预留缩远、旋转和平移后的画幅，区域贴图在扩展部分采样中性边缘。
+const MAP_SURFACE_SPAN_FACTOR: f32 = 6.0;
 #[cfg(any(test, feature = "acceptance-test"))]
 const EDGE_START_INSET_M: f32 = 3.0;
 #[cfg(any(test, feature = "acceptance-test"))]
@@ -161,9 +165,6 @@ fn load_shinjuku(
             playable_max.y,
         ),
     ];
-    let overview = MapOverview::from_footprint(bounds, building_bounds, &footprint, images)
-        .ok_or_else(|| invalid("Invalid Shinjuku building overview raster"))?;
-
     let terrain_file = directory.join("terrain.bin");
     let mut file = File::open(&terrain_file)?;
     let terrain_tile = PlateauTile {
@@ -190,19 +191,98 @@ fn load_shinjuku(
     };
 
     let collider = ground.collider()?;
-    let mesh = ground.into_mesh(GridProjection::Ground);
+    let roads_path = directory.join("roads.json");
+    let road_network = match RoadNetwork::load(&roads_path) {
+        Ok(roads) => {
+            info!(target: "demo::scene", asset = %roads_path.display(), reason = "startup",
+                "Shinjuku district roads prepared");
+            Some(roads)
+        }
+        Err(error) => {
+            // 道路只用于地图显示，资源异常时仍可进入街区。
+            warn!(target: "demo::scene", asset = %roads_path.display(), %error,
+                reason = "district_roads_unavailable", "Could not prepare Shinjuku district roads");
+            None
+        }
+    };
+    let land_cover_path = directory.join("land-cover.json");
+    let land_cover = match MapLandCover::load(&land_cover_path) {
+        Ok(cover) => {
+            info!(target: "demo::scene", asset = %land_cover_path.display(), reason = "startup",
+                "Shinjuku map land cover prepared");
+            Some(cover)
+        }
+        Err(error) => {
+            warn!(target: "demo::scene", asset = %land_cover_path.display(), %error,
+                reason = "map_land_cover_unavailable", "Could not prepare Shinjuku map land cover");
+            None
+        }
+    };
+    let (image_min, span) = MapOverview::image_bounds(bounds);
+    let roads = road_network.as_ref().and_then(|network| {
+        let is_water = |point| {
+            land_cover.as_ref().is_some_and(|cover| {
+                cover.area_at((point - image_min) / span) == Some(MapArea::Water)
+            })
+        };
+        network
+            .mesh([image_min, image_min + Vec2::splat(span)], is_water)
+            .map(|mesh| (network, meshes.add(mesh)))
+    });
+    let map_center = image_min + Vec2::splat(span * 0.5);
+    let surface_span = span * MAP_SURFACE_SPAN_FACTOR;
+    let uv_min = (1.0 - MAP_SURFACE_SPAN_FACTOR) * 0.5;
+    let uv_max = 1.0 - uv_min;
+    // 平面的四角沿 X/Z 展开，扩展底色时保持区域贴图与俯视底图对齐。
+    let map_terrain = Plane3d::default()
+        .mesh()
+        .size(surface_span, surface_span)
+        .build()
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_UV_0,
+            vec![
+                [uv_min, uv_min],
+                [uv_max, uv_min],
+                [uv_min, uv_max],
+                [uv_max, uv_max],
+            ],
+        )
+        .translated_by(Vec3::new(map_center.x, 0.0, map_center.y));
+    let terrain_texture = land_cover
+        .as_ref()
+        .map(|cover| images.add(cover.relief_image()));
+    let terrain_mesh = meshes.add(ground.into_mesh(GridProjection::Ground));
+    let buildings_tiles: Arc<[PlateauTile]> = buildings.tiles.into();
+    let relief = MapReliefSource {
+        terrain: meshes.add(map_terrain),
+        terrain_texture,
+        building_ground: collider.clone(),
+        building_ground_bounds: terrain_bounds,
+        buildings_pack: buildings_pack.clone(),
+        buildings_tiles: buildings_tiles.clone(),
+    };
+    let overview = MapOverview::from_footprint(
+        bounds,
+        building_bounds,
+        &footprint,
+        images,
+        relief,
+        roads,
+        land_cover.as_ref(),
+    )
+    .ok_or_else(|| invalid("Invalid Shinjuku building overview raster"))?;
     let grid = images.add(meter_grid_texture());
     let terrain_material =
         materials.add(grid_material(Color::srgb(0.34, 0.36, 0.38), grid.clone()));
     let buildings_material = materials.add(grid_material(Color::srgb(0.64, 0.62, 0.59), grid));
     Ok((
         ShinjukuMap {
-            terrain_mesh: meshes.add(mesh),
+            terrain_mesh,
             terrain_material,
             terrain_collider: collider,
             buildings_material,
             buildings_pack,
-            buildings_tiles: buildings.tiles.into(),
+            buildings_tiles,
             bounds,
             #[cfg(any(test, feature = "acceptance-test"))]
             edge_start,

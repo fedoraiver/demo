@@ -1,11 +1,14 @@
 //! 用 BSN 装配新宿区、玩家与可搬方块，所有会话实体返回主菜单时清理。
 
 mod grid;
+mod map_land_cover;
+mod map_roads;
 mod overview;
 mod plateau_tiles;
 mod shinjuku;
 
 use bevy::prelude::*;
+pub(crate) use map_land_cover::MapArea;
 pub(crate) use overview::MapOverview;
 use shinjuku::{ShinjukuAssets, ShinjukuMap, prepare_shinjuku};
 

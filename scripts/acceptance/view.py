@@ -16,13 +16,18 @@ CASES = {
     "PHYS-02.pitch_limits": "两侧俯仰分别止于 +85° 和 -85°，确认重复输入被消费后仍在边界。",
     "VIEW-01.wasd": "W、A、S、D 产生对应移动意图及相对视线的水平位移，松键后停止。",
     "VIEW-05.edge_wall_and_restart": "出生点只装配附近建筑瓦片，移至街区边缘会卸载远处瓦片。持续移动被挡在地形内，重开恢复初始场景。",
-    "VIEW-06.district_map": "M 开关地图并切换鼠标归属，人物标记随移动更新。",
+    "VIEW-06.district_map": "M 开关地图并切换鼠标归属，滚轮连续改变比例与俯角，人物标记随移动更新。",
     "VIEW-07.ghost_flight": "Alt 切换幽灵模式，按键与视线控制飞行，穿过边界后可恢复落地。",
 }
 
 GHOST_MODE = "demo_acceptance::character::components::GhostMode"
 MAP_OVERLAY = "demo_acceptance::ui::map::MapOverlay"
+MAP_VIEW = "demo_acceptance::ui::map::MapView"
 MAP_PLAYER_MARKER = "demo_acceptance::ui::map::MapPlayerMarker"
+MAP_RELIEF_CAMERA = "demo_acceptance::ui::map_relief::MapReliefCamera"
+MAP_ROADS_NAME = "Shinjuku relief roads"
+VISIBILITY = "bevy_camera::visibility::Visibility"
+MOUSE_WHEEL = "bevy_input::mouse::MouseWheel"
 ANGLE_TOLERANCE = 0.005
 PITCH_LIMIT_TOLERANCE = 0.001
 CAPTURE_POSITION_TOLERANCE_M = 0.05
@@ -31,6 +36,11 @@ EDGE_STOP_SPEED_MPS = 0.10
 EDGE_STOP_DRIFT_M = 0.05
 EDGE_HOLD_SECONDS = 0.25
 MAP_TEST_WALK_M = 14.0
+MAP_VIEW_TOLERANCE_M = 0.10
+MAP_ZOOM_FACTOR_PER_LINE = 1.2
+MAP_TRANSITION_SPAN_M = 3_000.0
+MAP_NEAR_SPAN_M = 1_100.0
+MAP_NEAR_TILT_DEG = 50.0
 
 
 def yaw_matches(actual, expected):
@@ -253,10 +263,185 @@ def check_edge_wall(game, character, ground, evidence):
         evidence["blocked"] = game.wait(stays_blocked, "持续按 S 时角色在边缘接地并停止向外移动", timeout=15)
 
 
-def check_district_map(game, character, camera, sensitivity, pitch_sign, evidence):
-    def overlay_open():
-        return bool(game.query(with_=(MAP_OVERLAY,)))
+def map_ui_geometry(game, name):
+    rows = game.query(TYPES["name"], TYPES["computed_node"], TYPES["ui_global_transform"])
+    for row in rows:
+        components = row["components"]
+        size = components[TYPES["computed_node"]]["size"]
+        if components[TYPES["name"]] == name and min(size) > 0:
+            return {"center": components[TYPES["ui_global_transform"]][-2:], "size": size}
 
+
+def map_marker_position(game):
+    rows = game.query(TYPES["computed_node"], TYPES["ui_global_transform"], VISIBILITY,
+                      with_=(MAP_PLAYER_MARKER,))
+    if len(rows) == 1:
+        components = rows[0]["components"]
+        if components[VISIBILITY] != "Hidden" and min(components[TYPES["computed_node"]]["size"]) > 0:
+            return components[TYPES["ui_global_transform"]][-2:]
+
+
+def map_view(game):
+    rows = game.query(MAP_VIEW, with_=(MAP_OVERLAY,))
+    assert_that(len(rows) <= 1, "地图同时存在多个根节点")
+    return rows[0]["components"][MAP_VIEW] if rows else None
+
+
+def relief_camera(game):
+    rows = game.query(TYPES["camera"], with_=(MAP_RELIEF_CAMERA,))
+    active = [row["entity"] for row in rows if row["components"][TYPES["camera"]]["is_active"]]
+    assert_that(len(active) <= 1, "同时有多个街区地图相机渲染")
+    return active[0] if active else None
+
+
+def map_roads(game):
+    rows = game.query(TYPES["name"])
+    roads = [row["entity"] for row in rows if row["components"][TYPES["name"]] == MAP_ROADS_NAME]
+    assert_that(len(roads) <= 1, "地图存在多个道路图层")
+    return roads[0] if roads else None
+
+
+def observe_map(game, evidence, name, *, expected, trigger):
+    def read_state():
+        return {"view": map_view(game), "marker": map_marker_position(game), "relief_camera": relief_camera(game)}
+
+    capture_observation(game, evidence, name, expected=expected, read_state=read_state,
+                        stable=lambda before, after: before == after, trigger=trigger)
+
+
+def map_anchor(view, point):
+    """将以画布中心为原点的归一化坐标转换为地图参考平面上的位置。"""
+    x = point[0] * view["span"] * view["aspect"]
+    z = point[1] * view["span"] / math.cos(view["tilt"])
+    east, south = view["center"]
+    sine, cosine = math.sin(view["yaw"]), math.cos(view["yaw"])
+    return [east + cosine * x + sine * z, south - sine * x + cosine * z]
+
+
+def check_map_navigation(game, character, canvas, camera, evidence):
+    def wait_for_view(predicate, description):
+        def matching():
+            view = map_view(game)
+            return view if view and predicate(view) else None
+
+        return game.wait(matching, description)
+
+    def zoom_to(name, span, anchor):
+        game.move_cursor([origin + offset * length for origin, offset, length in zip(center, anchor, size)])
+        before = map_view(game)
+        lines = math.log(before["target_span"] / span, MAP_ZOOM_FACTOR_PER_LINE)
+        step = evidence[name] = {"before": before, "wheel_lines": lines, "pointer_offset": anchor}
+        game.call("world.write_message", {"message": MOUSE_WHEEL, "value": {
+            "unit": "Line", "x": 0.0, "y": lines, "window": game.window, "phase": "Moved",
+        }})
+        lower, upper = sorted([before["span"], span])
+        during = step["during"] = wait_for_view(
+            lambda view: lower + MAP_VIEW_TOLERANCE_M < view["span"] < upper - MAP_VIEW_TOLERANCE_M
+            and abs(view["target_span"] - span) < MAP_VIEW_TOLERANCE_M
+            and abs(view["tilt"] - before["tilt"]) > ANGLE_TOLERANCE,
+            "滚动后地图经过比例和俯角均已变化的中间画面",
+        )
+        assert_that(relief_camera(game) == camera, "地图缩放过程中更换了渲染相机")
+
+        last_tilt = None
+        stable_since = None
+
+        def zoom_settled(view):
+            nonlocal last_tilt, stable_since
+            if view["span"] != view["target_span"]:
+                return False
+            now = monotonic()
+            if last_tilt != view["tilt"]:
+                last_tilt, stable_since = view["tilt"], now
+            return now - stable_since >= 0.10
+
+        after = step["after"] = wait_for_view(zoom_settled, "地图比例与俯角结束过渡")
+        assert_that(relief_camera(game) == camera, "地图缩放完成时更换了渲染相机")
+        shallow, steep = sorted([before["tilt"], after["tilt"]])
+        assert_that(shallow + ANGLE_TOLERANCE < during["tilt"] < steep - ANGLE_TOLERANCE,
+                    "缩放过程中俯角未经过起始角度和目标角度之间的画面")
+        expected = map_anchor(before, anchor)
+        for label, sample in (("缩放过程中", during), ("缩放完成后", after)):
+            assert_that(math.dist(map_anchor(sample, anchor), expected) < MAP_VIEW_TOLERANCE_M,
+                        f"{label}光标下的地图位置发生偏移")
+        return after
+
+    def drag(button, start, delta, predicate, description):
+        game.move_cursor(start)
+        with game.hold_button(button):
+            game.move_cursor([a + b for a, b in zip(start, delta)])
+            game.mouse_motion(delta)
+            return wait_for_view(predicate, description)
+
+    def recenter(before):
+        game.tap("KeyR")
+        x, _, z = position(game, character)
+        after = wait_for_view(lambda view: math.dist(view["center"], [x, z]) < MAP_VIEW_TOLERANCE_M,
+                              "R 将地图移到人物位置")
+        assert_that(after["span"] == before["span"], "回到人物位置时地图比例改变")
+        return after
+
+    center, size = canvas["center"], canvas["size"]
+    anchor = [0.10, -0.08]
+    initial = map_view(game)
+    panned = evidence["panned_overview"] = drag(
+        "Left", center, [size[0] * 0.05, size[1] * 0.03],
+        lambda view: all(a < b - MAP_VIEW_TOLERANCE_M for a, b in zip(view["center"], initial["center"])),
+        "俯视时按住主键拖动地图",
+    )
+    evidence["recentered_overview"] = recenter(panned)
+
+    transition = zoom_to("zoom_transition", MAP_TRANSITION_SPAN_M, anchor)
+    near_tilt = math.radians(MAP_NEAR_TILT_DEG)
+    assert_that(0.05 < transition["tilt"] < near_tilt - 0.10 and yaw_matches(transition["yaw"], initial["yaw"]),
+                "缩放到街区尺度时没有保持北向并呈现过渡俯角")
+    game.wait(lambda: map_marker_position(game), "过渡视角中人物标记可见")
+    observe_map(game, evidence, "district-map-transition",
+                expected="随视角倾斜，建筑立面开始显露，地面和道路保持平整，人物标记可见。",
+                trigger={"span_m": MAP_TRANSITION_SPAN_M})
+
+    detail = zoom_to("zoom_near", MAP_NEAR_SPAN_M, anchor)
+    transform = game.get(camera, TYPES["transform"])[TYPES["transform"]]
+    x, y, z, w = transform["rotation"]
+    # 由相机局部 -Z 朝向的纵向分量求与竖直方向的夹角。
+    cosine = min(1.0, max(-1.0, 2 * (y * z - w * x)))
+    camera_tilt = math.acos(cosine)
+    evidence["zoom_near"]["camera_tilt_degrees"] = math.degrees(camera_tilt)
+    assert_that(abs(detail["tilt"] - near_tilt) < ANGLE_TOLERANCE
+                and abs(camera_tilt - near_tilt) < ANGLE_TOLERANCE,
+                f"近景状态和相机均应从竖直方向倾斜 {MAP_NEAR_TILT_DEG:.0f}°")
+    rotated = evidence["rotated_near"] = drag(
+        "Right", center, [size[0] * 0.14, 0.0],
+        lambda view: not yaw_matches(view["yaw"], detail["yaw"]), "按住副键旋转倾斜地图",
+    )
+    assert_that(math.dist(detail["center"], rotated["center"]) < MAP_VIEW_TOLERANCE_M
+                and detail["span"] == rotated["span"], "旋转地图时地图中心或比例改变")
+    shifted = evidence["panned_near"] = drag(
+        "Left", center, [size[0] * 0.05, 0.0],
+        lambda view: math.dist(view["center"], rotated["center"]) > MAP_VIEW_TOLERANCE_M,
+        "旋转后仍可按住主键拖动地图",
+    )
+    assert_that(yaw_matches(shifted["yaw"], rotated["yaw"]) and shifted["span"] == rotated["span"],
+                "平移倾斜地图时角度或比例改变")
+    evidence["recentered_near"] = recenter(shifted)
+
+    def marker_centered():
+        marker = map_marker_position(game)
+        return marker if marker is not None and math.dist(marker, center) < 1.0 else None
+
+    evidence["recentered_near_marker"] = game.wait(marker_centered, "近景居中后人物标记落在画布中心")
+    observe_map(game, evidence, "district-map-near",
+                expected="50° 近景可见不同高度和朝向的建筑屋顶与立面。地面平整，区域及道路颜色均匀，人物标记位于画布中心。",
+                trigger={"span_m": MAP_NEAR_SPAN_M, "tilt_degrees": MAP_NEAR_TILT_DEG,
+                         "drag_buttons": ["Right", "Left"], "key": "KeyR"})
+
+    far = zoom_to("zoom_overview", initial["span"], anchor)
+    assert_that(abs(far["tilt"]) < ANGLE_TOLERANCE
+                and abs(far["span"] - initial["span"]) < MAP_VIEW_TOLERANCE_M,
+                "缩远后未恢复初始比例和正俯视角")
+
+
+def check_district_map(game, character, camera, sensitivity, pitch_sign, evidence):
     def cursor_options():
         return game.get(game.window, TYPES["cursor_options"])[TYPES["cursor_options"]]
 
@@ -270,21 +455,38 @@ def check_district_map(game, character, camera, sensitivity, pitch_sign, evidenc
         return (not options["visible"] and options["grab_mode"] == "Locked"
                 and capture["active"] and not capture["skip_motion"])
 
-    def marker_position():
-        rows = game.query(TYPES["computed_node"], TYPES["ui_global_transform"], with_=(MAP_PLAYER_MARKER,))
-        if len(rows) == 1:
-            components = rows[0]["components"]
-            if min(components[TYPES["computed_node"]]["size"]) > 0:
-                return components[TYPES["ui_global_transform"]][-2:]
-
     before_view = evidence["before_view"] = camera_view(game, camera)
     game.tap("KeyM")
-    game.wait(overlay_open, "M 打开地图")
+    initial_view = game.wait(lambda: map_view(game), "M 打开地图")
+    assert_that(abs(initial_view["tilt"]) < ANGLE_TOLERANCE and yaw_matches(initial_view["yaw"], 0.0),
+                "打开地图时没有使用北向正俯视角")
+    visibility = "bevy_camera::visibility::Visibility"
+    opening_layers = evidence["opening_layers"] = {
+        row["components"][TYPES["name"]]: row["components"][visibility]
+        for row in game.query(TYPES["name"], visibility)
+        if row["components"][TYPES["name"]] in ("Map building footprint", "Map terrain and buildings")
+    }
+    assert_that(opening_layers == {"Map building footprint": "Hidden",
+                                   "Map terrain and buildings": "Inherited"},
+                f"打开地图时应直接显示完整底图，实际图层 {opening_layers}")
     game.wait(cursor_released, "地图打开时显示并释放光标", timeout=5)
-    start_marker = game.wait(marker_position, "人物标记布局就绪")
+    map_camera = evidence["map_camera"] = game.wait(lambda: relief_camera(game), "地图资产和离屏相机就绪")
+    evidence["map_roads"] = game.wait(lambda: map_roads(game), "道路与建筑共用地图场景")
+    canvas = evidence["canvas"] = game.wait(lambda: map_ui_geometry(game, "Map canvas"), "地图视口布局就绪")
+    evidence["land_cover_legend"] = game.wait(lambda: map_ui_geometry(game, "Map land cover legend"),
+                                             "公园、树林和水域图例已布局")
+    resolution = game.get(game.window, TYPES["window"])[TYPES["window"]]["resolution"]
+    expected_size = [resolution["physical_width"], resolution["physical_height"]]
+    assert_that(math.dist(canvas["size"], expected_size) < 1.0, "地图画布没有填满窗口")
+    actual_aspect = game.wait(lambda: map_view(game), "地图视角已同步")["aspect"]
+    assert_that(math.isclose(actual_aspect, expected_size[0] / expected_size[1], abs_tol=0.001),
+                "地图相机宽高比与画布不一致")
+    start_marker = game.wait(lambda: map_marker_position(game), "人物标记布局就绪")
     start_body = position(game, character)
     evidence["before_move"] = {"body": start_body, "marker": start_marker}
-    evidence["screenshot"] = game.screenshot("district-map.png")
+    observe_map(game, evidence, "district-map-overview",
+                expected="北向正俯视显示平面区域色块、道路、建筑轮廓和人物标记。",
+                trigger={"key": "KeyM"})
 
     delta = [40.0, -30.0]
     pointer_target = [start_marker[0] + delta[0], start_marker[1] + delta[1]]
@@ -293,7 +495,7 @@ def check_district_map(game, character, camera, sensitivity, pitch_sign, evidenc
     game.mouse_motion(delta)
 
     def marker_tracks_east():
-        body, marker = position(game, character), marker_position()
+        body, marker = position(game, character), map_marker_position(game)
         evidence["after_move"] = {"body": body, "marker": marker}
         return (marker is not None and body[0] > start_body[0] + MAP_TEST_WALK_M
                 and marker[0] > start_marker[0] + 1.0 and abs(marker[1] - start_marker[1]) < 1.0)
@@ -309,9 +511,16 @@ def check_district_map(game, character, camera, sensitivity, pitch_sign, evidenc
     assert_that(pointer_observed == pointer_target, "自由光标未移动到目标位置")
     assert_that(reaches_angles(after_view, before_view["yaw"], before_view["pitch"]),
                 "地图打开时鼠标位移改变了视角")
+    wait_for_standing(game, character)
+    check_map_navigation(game, character, canvas, map_camera, evidence)
+    evidence["after_navigation_view"] = camera_sample(game, camera)
+    assert_that(reaches_angles(evidence["after_navigation_view"], before_view["yaw"], before_view["pitch"]),
+                "平移或旋转地图改变了第一人称视角")
 
     game.tap("KeyM")
-    game.wait(lambda: not overlay_open(), "再次按 M 关闭地图")
+    game.wait(lambda: map_view(game) is None, "再次按 M 关闭地图")
+    game.wait(lambda: not game.query(with_=(MAP_RELIEF_CAMERA,)), "关闭后地图相机销毁")
+    game.wait(lambda: map_roads(game) is None, "关闭后地图道路图层清理")
     game.wait(cursor_recaptured, "地图关闭后隐藏光标并恢复捕获", timeout=5)
     closed_view = evidence["closed_view"] = camera_sample(game, camera)
     assert_that(reaches_angles(closed_view, before_view["yaw"], before_view["pitch"]),
