@@ -22,6 +22,13 @@
 
 真实鼠标移动或点击切回鼠标来源，即使仍在同一按钮内、`Hovered` 未变化。移动到空白或离开窗口也清除导航高亮。页面重建和 `Hovered` 变化本身不会改变输入来源。所有可交互菜单按钮共用这些规则。
 
+## 控件查询
+
+- `MenuButtonPointer` 读取命中按钮的悬停变化和主键按压标记，`ButtonStyle` 提供按钮交互状态及可写的背景和边框。
+- `SliderPointerTarget` 用于查找按下的滑条，再用轨道尺寸和全局变换将物理光标位置换算为滑条值。
+- `SensitivityEditor` 提供失焦规范化所需的编辑器状态。菜单请求通过 `SensitivityEditorReadOnly` 检查焦点记录、输入法合成和待处理粘贴。
+- `ScrollViewport` 提供视口尺寸与滚动位置，供滚轮与滚动条同步共享。`ScrollbarTrackState` 更新轨道显隐与拾取，`ScrollbarThumbState` 更新滑块高亮与拾取，并在轨道隐藏时清除拖动状态。
+
 ## 页面与菜单背景
 
 UI 控件与主菜单背景通过 `bsn!`、`bsn_list!` 和返回 `impl Scene` 的辅助函数声明结构；系统负责交互和运行时变化。页面与共享控件入口见 [pages.rs](../../src/ui/pages.rs) 和 [widgets.rs](../../src/ui/widgets.rs)。

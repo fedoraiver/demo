@@ -10,7 +10,8 @@
 
 `FirstPersonPlugin` 使用显式安装的 `bevy_enhanced_input` 注册 `MoveAction`、`LookAction`、`JumpAction` 和 `InteractAction`。设备绑定位于控制者的 `GameplayContext`，Observer 从事件的 `context` 查到对应控制目标，再写入目标状态。
 
-同时读取角色和相机关联的系统使用具名 `QueryData`。捕获查询允许任一关联缺失，以便在控制链失效时停用玩法输入。
+- `ControllerTargets` 读取控制者的 `ControlsCharacter` 和 `ControlsCamera`，供角色朝向与可见性同步使用。
+- `HeldItemForTurn` 提供转向扫掠所需的碰撞形状和挂接姿态，以及受阻释放时使用的线速度和角速度。
 
 移动、跳跃和交互沿下面的路径进入固定模拟：
 
@@ -33,6 +34,8 @@
 `sync_character_visibility` 在镜头更新后按有效控制关联隐藏对应角色视觉子实体的 `CharacterVisual`，持有物与其他角色保持显示。相机或控制者丢失、关联不再有效时恢复人物显示，避免模型停留在隐藏状态。
 
 ## 鼠标捕获与输入归属
+
+`CaptureController` 读取玩法上下文的活动状态和两个可选控制关系。`CaptureCamera` 允许读取缺少 `CameraTarget` 的相机并更新其捕获状态。关联失效时，系统停用对应控制者的玩法输入，并释放缺少有效绑定的相机。
 
 `sync_mouse_capture` 直接读取 F3、Esc 与 `WindowFocused`，结合应用状态和控制关联更新 `MouseLookState` 与光标。F3 独立于 `GameplayContext`，在 Enhanced Input Prepare 前确定本帧输入归属。启用 `inspector` 时也排在 Egui 输入转发前。底层 Esc 及时释放光标，业务暂停由菜单动作执行。
 
