@@ -12,10 +12,7 @@ pub(super) fn sync_mouse_capture(
     mut windows: Query<(Entity, &Window, &mut CursorOptions), With<PrimaryWindow>>,
     controllers: Query<CaptureController, With<GameplayContext>>,
     characters: Query<(), With<Character>>,
-    mut cameras: Query<
-        (Entity, Option<&CameraTarget>, &mut MouseLookState),
-        With<FirstPersonCamera>,
-    >,
+    mut cameras: Query<CaptureCamera, With<FirstPersonCamera>>,
     #[cfg(feature = "inspector")] mut egui_contexts: Query<
         (&mut EguiContextSettings, &mut EguiInput),
         With<PrimaryEguiContext>,
@@ -27,13 +24,13 @@ pub(super) fn sync_mouse_capture(
         .is_none_or(|state| *state.get() == AppState::Running);
     let Ok((window_entity, window, mut cursor)) = windows.single_mut() else {
         focus_events.clear();
-        for (camera, _, mut state) in &mut cameras {
-            if state.active {
-                info!(target: "demo::camera", ?camera, before = "captured", after = "released",
+        for mut camera in &mut cameras {
+            if camera.state.active {
+                info!(target: "demo::camera", camera = ?camera.entity, before = "captured", after = "released",
                     reason = "window_unavailable", "Mouse look capture changed");
             }
-            state.active = false;
-            state.skip_motion = true;
+            camera.state.active = false;
+            camera.state.skip_motion = true;
         }
         for controller in &controllers {
             if **controller.activity {
@@ -51,8 +48,9 @@ pub(super) fn sync_mouse_capture(
     }
 
     let mut any_active = false;
-    for (camera, target, mut state) in &mut cameras {
-        let character = target.map(|target| target.character);
+    for camera in &mut cameras {
+        let mut state = camera.state;
+        let character = camera.target.map(|target| target.character);
         let available = character.is_some_and(|character| {
             characters.contains(character)
                 && controllers.iter().any(|controller| {
@@ -61,11 +59,11 @@ pub(super) fn sync_mouse_capture(
                         .is_some_and(|controlled| controlled.character == character)
                         && controller
                             .camera
-                            .is_some_and(|controlled| controlled.camera == camera)
+                            .is_some_and(|controlled| controlled.camera == camera.entity)
                 })
         });
         if !available && (!state.initialized || state.target_available) {
-            warn!(target: "demo::camera", ?camera, ?character,
+            warn!(target: "demo::camera", camera = ?camera.entity, ?character,
                 before = "available", after = "unavailable", reason = "camera_binding_unavailable",
                 "Camera target or controller unavailable");
         }
@@ -95,7 +93,7 @@ pub(super) fn sync_mouse_capture(
         };
         state.skip_motion = !state.initialized || before != state.active;
         if !state.initialized || before != state.active {
-            info!(target: "demo::camera", ?camera, ?character,
+            info!(target: "demo::camera", camera = ?camera.entity, ?character,
                 ?window_entity, before = if before { "captured" } else { "released" },
                 after = if state.active { "captured" } else { "released" }, reason,
                 "Mouse look capture changed");
@@ -129,12 +127,12 @@ pub(super) fn sync_mouse_capture(
     for controller in &controllers {
         let after = controller.character.zip(controller.camera).is_some_and(
             |(character, controlled_camera)| {
-                cameras
-                    .get(controlled_camera.camera)
-                    .is_ok_and(|(_, target, state)| {
-                        target.is_some_and(|target| target.character == character.character)
-                            && state.active
-                    })
+                cameras.get(controlled_camera.camera).is_ok_and(|camera| {
+                    camera
+                        .target
+                        .is_some_and(|target| target.character == character.character)
+                        && camera.state.active
+                })
             },
         );
         if **controller.activity != after {

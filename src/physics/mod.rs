@@ -12,7 +12,10 @@ pub(crate) use tests::ground_body;
 
 use crate::{game_flow::FixedGameplaySystems, settings::PrototypeConfig};
 use avian3d::{prelude::*, schedule::LastPhysicsTick};
-use bevy::{ecs::system::SystemChangeTick, prelude::*};
+use bevy::{
+    ecs::{query::QueryData, system::SystemChangeTick},
+    prelude::*,
+};
 
 /// 注册固定物理模拟与统一碰撞日志；不加载场景、窗口或音频设备。
 pub(crate) struct GamePhysicsPlugin;
@@ -37,18 +40,21 @@ impl Plugin for GamePhysicsPlugin {
     }
 }
 
+#[derive(QueryData)]
+struct BodyWakeState {
+    entity: Entity,
+    position: Ref<'static, Position>,
+    rotation: Ref<'static, Rotation>,
+    linear_velocity: Ref<'static, LinearVelocity>,
+    angular_velocity: Ref<'static, AngularVelocity>,
+    sleep_timer: Ref<'static, SleepTimer>,
+}
+
 /// Avian 的自动唤醒在求解之后；外部冲量和施力应在本步准备求解器之前生效。
 fn wake_changed_bodies(
     mut commands: Commands,
     bodies: Query<
-        (
-            Entity,
-            Ref<Position>,
-            Ref<Rotation>,
-            Ref<LinearVelocity>,
-            Ref<AngularVelocity>,
-            Ref<SleepTimer>,
-        ),
+        BodyWakeState,
         (
             With<Sleeping>,
             Or<(
@@ -64,20 +70,20 @@ fn wake_changed_bodies(
     system_tick: SystemChangeTick,
 ) {
     let this_run = system_tick.this_run();
-    for (entity, position, rotation, velocity, angular, timer) in &bodies {
+    for body in &bodies {
         // 物理解算自身的写入早于 LastPhysicsTick，不能把静置身体每帧重新唤醒。
         if [
-            position.last_changed(),
-            rotation.last_changed(),
-            velocity.last_changed(),
-            angular.last_changed(),
-            timer.last_changed(),
+            body.position.last_changed(),
+            body.rotation.last_changed(),
+            body.linear_velocity.last_changed(),
+            body.angular_velocity.last_changed(),
+            body.sleep_timer.last_changed(),
         ]
         .into_iter()
         .any(|tick| tick.is_newer_than(last_physics_tick.0, this_run))
         {
-            commands.queue(WakeBody(entity));
-            debug!(target: "demo::physics", ?entity, reason = "external_physics_change",
+            commands.queue(WakeBody(body.entity));
+            debug!(target: "demo::physics", entity = ?body.entity, reason = "external_physics_change",
                 "Physics body scheduled to wake before simulation");
         }
     }

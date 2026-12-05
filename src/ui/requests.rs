@@ -1,6 +1,6 @@
 //! 每帧只消费一个菜单语义请求，集中管理草稿、保存与状态切换。
 
-use super::{navigation::MenuContext, *};
+use super::{navigation::MenuContext, sensitivity::SensitivityEditorReadOnly, *};
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
@@ -10,7 +10,6 @@ use bevy::{
     input_focus::{FocusCause, InputFocus},
     prelude::*,
     settings::SaveSettingsSync,
-    text::EditableText,
 };
 use bevy_enhanced_input::prelude::EnhancedInputSystems;
 
@@ -45,7 +44,7 @@ fn handle_requests(
     mut sounds: MessageWriter<SoundRequest>,
     mut volume_edit: Local<Option<(SettingKey, u8)>>,
     mut input_focus: ResMut<InputFocus>,
-    sensitivity_inputs: Query<(Entity, &super::sensitivity::SensitivityInput, &EditableText)>,
+    sensitivity_inputs: Query<SensitivityEditorReadOnly>,
     mut sensitivity_slider_edit: Local<Option<String>>,
 ) {
     let mut actions = requests.read().map(|request| request.action);
@@ -136,8 +135,8 @@ fn handle_requests(
                 return;
             }
             if menu.tab == SettingsTab::Controls
-                && sensitivity_inputs.iter().any(|(entity, input, _)| {
-                    input.was_focused || input_focus.get() == Some(entity)
+                && sensitivity_inputs.iter().any(|editor| {
+                    editor.input.was_focused || input_focus.get() == Some(editor.entity)
                 })
             {
                 draft.normalize_sensitivity();
@@ -167,16 +166,16 @@ fn handle_requests(
         UiAction::EditSensitivity
             if menu.page == MenuPage::Settings && menu.tab == SettingsTab::Controls =>
         {
-            if let Ok((entity, _, _)) = sensitivity_inputs.single()
-                && input_focus.get() != Some(entity)
+            if let Ok(editor) = sensitivity_inputs.single()
+                && input_focus.get() != Some(editor.entity)
             {
-                input_focus.set(entity, FocusCause::Navigated);
+                input_focus.set(editor.entity, FocusCause::Navigated);
             }
         }
         UiAction::FinishSensitivityEdit if menu.page == MenuPage::Settings => {
             if sensitivity_inputs
                 .iter()
-                .any(|(_, _, text)| text.is_composing() || text.pending_paste.is_some())
+                .any(|editor| editor.text.is_composing() || editor.text.pending_paste.is_some())
             {
                 return;
             }
@@ -265,14 +264,14 @@ fn handle_requests(
         UiAction::ApplySettings if menu.page == MenuPage::Settings => {
             if sensitivity_inputs
                 .iter()
-                .any(|(_, _, text)| text.is_composing() || text.pending_paste.is_some())
+                .any(|editor| editor.text.is_composing() || editor.text.pending_paste.is_some())
             {
                 menu.status = Some("Finish the current text input before applying.".into());
                 return;
             }
             if sensitivity_inputs
                 .iter()
-                .any(|(entity, input, _)| input.was_focused || input_focus.get() == Some(entity))
+                .any(|editor| editor.input.was_focused || input_focus.get() == Some(editor.entity))
             {
                 draft.normalize_sensitivity();
             }

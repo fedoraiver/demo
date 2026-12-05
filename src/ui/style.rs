@@ -8,7 +8,7 @@ use super::{
     *,
 };
 use crate::{audio::AudioPreview, settings::SettingsDraft};
-use bevy::{picking::hover::Hovered, prelude::*, ui::Pressed};
+use bevy::{ecs::query::QueryData, picking::hover::Hovered, prelude::*, ui::Pressed};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -34,25 +34,30 @@ fn publish_audio_preview(
     });
 }
 
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(super) struct ButtonStyle {
+    button: &'static MenuButton,
+    hovered: &'static Hovered,
+    pressed: Has<Pressed>,
+    primary_press: Has<PrimaryPress>,
+    background: &'static mut BackgroundColor,
+    border: &'static mut BorderColor,
+}
+
 pub(super) fn style_buttons(
     focus: Res<MenuFocus>,
     source: Res<MenuInputSource>,
-    mut buttons: Query<(
-        &MenuButton,
-        &Hovered,
-        Has<Pressed>,
-        Has<PrimaryPress>,
-        &mut BackgroundColor,
-        &mut BorderColor,
-    )>,
+    mut buttons: Query<ButtonStyle>,
 ) {
-    for (button, hovered, pressed, primary, mut background, mut border) in &mut buttons {
+    for mut style in &mut buttons {
+        let primary_pressed = style.pressed && style.primary_press;
         // 只显示当前输入来源的焦点；分类和 Apply 也在鼠标离开后恢复普通纸色。
         let focused = match *source {
-            MenuInputSource::Pointer => hovered.0 || (pressed && primary),
-            MenuInputSource::Navigation => button.index == focus.index,
+            MenuInputSource::Pointer => style.hovered.0 || primary_pressed,
+            MenuInputSource::Navigation => style.button.index == focus.index,
         };
-        let color = if pressed && primary {
+        let color = if primary_pressed {
             Color::srgb(0.94, 0.65, 0.20)
         } else if focused {
             GOLD
@@ -61,11 +66,11 @@ pub(super) fn style_buttons(
         };
         let edge = if focused { INK } else { CREAM };
         // 只在颜色确有改变时写入，减少 Bevy UI 的无效变化与重绘。
-        if background.0 != color {
-            background.0 = color;
+        if style.background.0 != color {
+            style.background.0 = color;
         }
-        if *border != BorderColor::all(edge) {
-            *border = BorderColor::all(edge);
+        if *style.border != BorderColor::all(edge) {
+            *style.border = BorderColor::all(edge);
         }
     }
 }

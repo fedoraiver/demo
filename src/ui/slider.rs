@@ -6,6 +6,7 @@ use crate::settings::{
     MOUSE_SENSITIVITY_STEPS_PER_UNIT, SettingsDraft,
 };
 use bevy::{
+    ecs::query::QueryData,
     picking::pointer::{PointerAction, PointerId, PointerInput},
     prelude::*,
     text::EditableTextSystems,
@@ -180,19 +181,22 @@ fn step_at_pointer(
     )
 }
 
+#[derive(QueryData)]
+pub(super) struct SliderPointerTarget {
+    entity: Entity,
+    slider: &'static SettingsSlider,
+    button: &'static MenuButton,
+    node: &'static ComputedNode,
+    transform: &'static UiGlobalTransform,
+}
+
 /// Enhanced Input 负责菜单语义动作，但无法表示 UI 命中后的局部绝对横坐标。
 /// 因此仅滑条读取底层光标与左键保持／释放；起点复用原生 PointerPress，按钮路径不再发调整请求。
 pub(super) fn sample_slider_pointer(
     state: Res<MenuState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    sliders: Query<(
-        Entity,
-        &SettingsSlider,
-        &MenuButton,
-        &ComputedNode,
-        &UiGlobalTransform,
-    )>,
+    sliders: Query<SliderPointerTarget>,
     parents: Query<&ChildOf>,
     mut presses: MessageReader<PointerPress>,
     mut pointer_inputs: MessageReader<PointerInput>,
@@ -248,10 +252,10 @@ pub(super) fn sample_slider_pointer(
     }) {
         let mut entity = press.entity;
         loop {
-            if let Ok((_, slider, button, _, _)) = sliders.get(entity)
-                && slider_tab(slider.key) == state.tab
+            if let Ok(hit) = sliders.get(entity)
+                && slider_tab(hit.slider.key) == state.tab
             {
-                target = Some((entity, button.index, slider.key));
+                target = Some((hit.entity, hit.button.index, hit.slider.key));
                 break;
             }
             let Ok(parent) = parents.get(entity) else {
@@ -276,7 +280,7 @@ pub(super) fn sample_slider_pointer(
     let Some(active) = drag.as_mut() else {
         return;
     };
-    let Ok((_, slider, _, node, transform)) = sliders.get(active.entity) else {
+    let Ok(target) = sliders.get(active.entity) else {
         // 窗口宽度变化会重建实体；结束原手势，集中请求系统也清理其初值缓存。
         requests.write(UiRequest {
             action: finish_action(active.key),
@@ -287,16 +291,16 @@ pub(super) fn sample_slider_pointer(
     if window.focused
         && let Some(cursor) = window.physical_cursor_position()
         && let Some(value) = step_at_pointer(
-            node,
-            transform,
+            target.node,
+            target.transform,
             cursor,
-            min_step(slider.key),
-            max_step(slider.key),
+            min_step(target.slider.key),
+            max_step(target.slider.key),
         )
         && active.last_value != Some(value)
     {
         requests.write(UiRequest {
-            action: set_action(slider.key, value),
+            action: set_action(target.slider.key, value),
         });
         active.last_value = Some(value);
         *source = MenuInputSource::Pointer;

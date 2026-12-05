@@ -3,7 +3,9 @@
 use super::{theme::*, *};
 use bevy::{
     camera::visibility::VisibilitySystems,
-    ecs::{lifecycle::HookContext, relationship::Relationship, world::DeferredWorld},
+    ecs::{
+        lifecycle::HookContext, query::QueryData, relationship::Relationship, world::DeferredWorld,
+    },
     input::mouse::MouseScrollUnit,
     picking::{Pickable, hover::Hovered},
     prelude::*,
@@ -192,52 +194,73 @@ fn bind_settings_scrollbars(
     }
 }
 
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct ScrollViewport {
+    node: &'static ComputedNode,
+    position: &'static mut ScrollPosition,
+}
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct ScrollbarTrackState {
+    scrolls: &'static Scrolls,
+    children: &'static Children,
+    visibility: &'static mut Visibility,
+    pickable: &'static mut Pickable,
+}
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+struct ScrollbarThumbState {
+    hovered: &'static Hovered,
+    drag: &'static mut ScrollbarDragState,
+    background: &'static mut BackgroundColor,
+    pickable: &'static mut Pickable,
+}
+
 fn sync_settings_scrollbars(
     state: Option<Res<MenuState>>,
     source: Res<MenuInputSource>,
-    mut areas: Query<(&ComputedNode, &mut ScrollPosition), With<MenuScroll>>,
+    mut areas: Query<ScrollViewport, With<MenuScroll>>,
     mut tracks: Query<
-        (&Scrolls, &Children, &mut Visibility, &mut Pickable),
+        ScrollbarTrackState,
         (With<SettingsScrollbar>, Without<SettingsScrollbarThumb>),
     >,
     mut thumbs: Query<
-        (
-            &Hovered,
-            &mut ScrollbarDragState,
-            &mut BackgroundColor,
-            &mut Pickable,
-        ),
+        ScrollbarThumbState,
         (With<SettingsScrollbarThumb>, Without<SettingsScrollbar>),
     >,
 ) {
     let settings_active = state.is_none_or(|state| state.page == MenuPage::Settings);
-    for (scrolls, children, mut visibility, mut pickable) in &mut tracks {
-        let Ok((node, mut position)) = areas.get_mut(scrolls.get()) else {
+    for mut track in &mut tracks {
+        let Ok(mut area) = areas.get_mut(track.scrolls.get()) else {
             continue;
         };
+        let node = area.node;
         let range = vertical_scroll_range(node);
         let shown = settings_active && node.size().y > 0.0 && range > 0.0;
         let normalized = Vec2::new(
             0.0,
             if settings_active {
-                position.y.clamp(0.0, range)
+                area.position.y.clamp(0.0, range)
             } else {
                 0.0
             },
         );
-        if position.0 != normalized {
-            position.0 = normalized;
+        if area.position.0 != normalized {
+            area.position.0 = normalized;
         }
         let next_visibility = if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        if *visibility != next_visibility {
-            *visibility = next_visibility;
+        if *track.visibility != next_visibility {
+            *track.visibility = next_visibility;
             debug!(
                 target: "demo::ui::widgets",
-                scroll_area = ?scrolls.get(),
+                scroll_area = ?track.scrolls.get(),
                 visible = shown,
                 content_height = node.content_size().y * node.inverse_scale_factor(),
                 viewport_height = (node.size().y - node.scrollbar_size.y) * node.inverse_scale_factor(),
@@ -245,29 +268,28 @@ fn sync_settings_scrollbars(
                 "Settings scrollbar visibility changed"
             );
         }
-        pickable.set_if_neq(if shown {
+        track.pickable.set_if_neq(if shown {
             Pickable::default()
         } else {
             Pickable::IGNORE
         });
-        for child in children {
-            let Ok((Hovered(hovered), mut drag, mut background, mut thumb_pickable)) =
-                thumbs.get_mut(*child)
-            else {
+        for child in track.children {
+            let Ok(mut thumb) = thumbs.get_mut(*child) else {
                 continue;
             };
-            if !shown && drag.dragging {
-                drag.dragging = false;
+            if !shown && thumb.drag.dragging {
+                thumb.drag.dragging = false;
             }
-            thumb_pickable.set_if_neq(if shown {
+            thumb.pickable.set_if_neq(if shown {
                 Pickable::default()
             } else {
                 Pickable::IGNORE
             });
-            let highlighted = drag.dragging || (*source == MenuInputSource::Pointer && *hovered);
+            let highlighted =
+                thumb.drag.dragging || (*source == MenuInputSource::Pointer && thumb.hovered.0);
             let color = if highlighted { GOLD } else { CREAM };
-            if background.0 != color {
-                background.0 = color;
+            if thumb.background.0 != color {
+                thumb.background.0 = color;
             }
         }
     }
@@ -282,7 +304,7 @@ fn scroll_over_settings_scrollbar(
     mut event: On<PointerScroll>,
     state: Option<Res<MenuState>>,
     tracks: Query<&Scrolls, With<SettingsScrollbar>>,
-    mut areas: Query<(&mut ScrollPosition, &ComputedNode), With<MenuScroll>>,
+    mut areas: Query<ScrollViewport, With<MenuScroll>>,
 ) {
     if state.is_some_and(|state| state.page != MenuPage::Settings) {
         return;
@@ -290,11 +312,11 @@ fn scroll_over_settings_scrollbar(
     let Ok(scrolls) = tracks.get(event.entity) else {
         return;
     };
-    let Ok((mut position, node)) = areas.get_mut(scrolls.get()) else {
+    let Ok(mut area) = areas.get_mut(scrolls.get()) else {
         return;
     };
-    position.y =
-        (position.y - wheel_delta(event.unit, event.y)).clamp(0.0, vertical_scroll_range(node));
+    area.position.y = (area.position.y - wheel_delta(event.unit, event.y))
+        .clamp(0.0, vertical_scroll_range(area.node));
     event.propagate(false);
 }
 
@@ -335,16 +357,16 @@ pub(super) fn scroll_area(theme: &UiTheme) -> impl Scene + use<> {
 fn scroll_menu(
     mut event: On<PointerScroll>,
     state: Option<Res<MenuState>>,
-    mut areas: Query<(&mut ScrollPosition, &ComputedNode), With<MenuScroll>>,
+    mut areas: Query<ScrollViewport, With<MenuScroll>>,
 ) {
     if state.is_some_and(|state| state.page != MenuPage::Settings) {
         return;
     }
-    let Ok((mut position, node)) = areas.get_mut(event.entity) else {
+    let Ok(mut area) = areas.get_mut(event.entity) else {
         return;
     };
-    position.y =
-        (position.y - wheel_delta(event.unit, event.y)).clamp(0.0, vertical_scroll_range(node));
+    area.position.y = (area.position.y - wheel_delta(event.unit, event.y))
+        .clamp(0.0, vertical_scroll_range(area.node));
     event.propagate(false);
 }
 
