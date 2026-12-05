@@ -6,9 +6,14 @@
 
 灰盒方块的网格和材质位于业务根，方块自由时动态刚体也位于该根。持有关系与视觉父子关系相互独立。
 
-## 固定模拟与显示
+## 查询与用途
 
-拾取和持握同步通过具名 `QueryData` 声明各自的读写权限。释放路径复用身体运动状态的只读查询。
+- 拾取用 `InteractingCharacter` 消费交互意图，通过 `FreePickable` 读取可拾取物品。`BodyPose` 提供可复用的 Avian 位置和旋转数据。
+- `HeldItemForAttachment` 提供完成挂接所需的箱体质量、形状和表面参数。`HeldItemForAlignment` 提供挂接姿态和可选的 `CarryGrip`。路径检查通过 `RotationObstacle` 读取障碍的形状、位姿和刚体归属。
+- 物理同步用 `HolderPhysics` 读取持有者的位姿、速度与质心，用 `HeldPhysics` 的 `BodyKinematics` 更新箱体位姿和速度，并用 `HeldColliderPose` 更新代理姿态。`HeldPresentation` 更新持握目标与物品的显示姿态。
+- 主动释放与失效关系清理都通过 `BodyKinematicsReadOnly` 读取箱体位姿和速度。失效关系清理将它嵌入 `HeldItemForRelease`。
+
+## 固定模拟与显示
 
 固定模拟通过人物 Avian `Position`、安全朝向与箱体局部 `ColliderTransform` 求解同一刚体。人物保留 `TranslationInterpolation`，持握箱暂停独立插值；显示链从人物本帧 `Transform` 与 `HeldAttachment.local_pose` 派生箱根姿态，`HeldTarget` 则按 `CarryGrip` 更新目标，两者在对齐期间可不同。
 
