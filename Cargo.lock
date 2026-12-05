@@ -679,7 +679,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f227e40a03bff5f480feb03f571638272a859d4905fb0b7c0477f4bf4b5a95a6"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "quote",
  "syn 2.0.119",
 ]
@@ -778,7 +778,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b986dd0378a4ab84ec0acdd0660c79c5fe8db5eaec6161227e77d0a81d051f7"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -911,7 +911,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7be8813fd429ff1237bcc5391d1abf4e88ca360302217125d76a1c3cb131b18"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "quote",
  "syn 2.0.119",
 ]
@@ -1013,7 +1013,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb57340122cc39ac36b9ed9c98745c3739dd88c5c89b117c9faf2828978b13f5"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1026,7 +1026,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e50a452e8705504c04f80d359be23bcae829053ef58fdd17572d509a1f460b8"
 dependencies = [
  "bevy_ecs_macro_logic",
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1085,7 +1085,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d462345921b71e0a046fd768dd7df65ecacbe6567d12d5ab014eb533e839453"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "encase_derive_impl",
 ]
 
@@ -1137,7 +1137,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef4fbaf5b7b1dfe68626a12d44bb076cadbf1e15903bac4d71890333f1b03ed9"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1241,7 +1241,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4345aa000f2482d7d970200cbe835031d243b9835f7a6ee3a63bf2d17e4cee2"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "quote",
  "syn 2.0.119",
 ]
@@ -1503,18 +1503,6 @@ dependencies = [
 
 [[package]]
 name = "bevy_macro_utils"
-version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7164fe229422295bba15f1885048f34f4660db069aacb895208f996b0c7784fb"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "toml_edit 0.25.15+spec-1.1.0",
-]
-
-[[package]]
-name = "bevy_macro_utils"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fdafa048d2bafad7fda1d5a207ab52a6513bbc3a778e5d9e6ab35ac6a41ae11d"
@@ -1554,7 +1542,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61b4c90f63e78206aefdc2e0a257af638ab92c2af071ad8fb4743e454607e71c"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "quote",
  "syn 2.0.119",
 ]
@@ -1774,7 +1762,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1f0add6e1437551a7f26d22458b6eece9a3e38a5dba0a663a753ab4385d9bfc"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "indexmap",
  "proc-macro2",
  "quote",
@@ -1875,7 +1863,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc8882ebeef5ed3b9f48d776fd01e36fded2d69574faf775fb25738298a4fbc7"
 dependencies = [
  "bevy_extract_macros",
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1909,7 +1897,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0461a8968b37cee3e1fa249323515f171ba9fe2daeb26cc2e75343ff10f50079"
 dependencies = [
  "bevy_ecs_macro_logic",
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -1918,7 +1906,8 @@ dependencies = [
 [[package]]
 name = "bevy_seedling"
 version = "0.9.0"
-source = "git+https://github.com/eswartz/bevy_seedling-fork.git?rev=56e710c04b818189ae064c918150e1ed7a4d44be#56e710c04b818189ae064c918150e1ed7a4d44be"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9b71d017ef8f46c84374520b4768e3e8272bdbec848fab4869924efbab46c2c"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1941,10 +1930,11 @@ dependencies = [
 
 [[package]]
 name = "bevy_seedling_macros"
-version = "0.8.0"
-source = "git+https://github.com/eswartz/bevy_seedling-fork.git?rev=56e710c04b818189ae064c918150e1ed7a4d44be#56e710c04b818189ae064c918150e1ed7a4d44be"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2442591c4a314f2851486b6794297eba6f1e5a59bbfa3a160987fd5cfff87363"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -2069,7 +2059,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e456c329db803d9d17568e687444a642fb5f6cef569ffc591e40fe293fc2ffac"
 dependencies = [
- "bevy_macro_utils 0.20.1",
+ "bevy_macro_utils",
  "quote",
  "syn 2.0.119",
 ]
@@ -3391,7 +3381,8 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 [[package]]
 name = "firewheel"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd6dd599b0419b88b7e4b29ed62c32d3c7b6db66aa01a5d0b8b8d15cfbaec25b"
 dependencies = [
  "firewheel-core",
  "firewheel-cpal",
@@ -3405,7 +3396,8 @@ dependencies = [
 [[package]]
 name = "firewheel-core"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "981da31e4adc5c84db02a28038eaa5a5a17d101af3ccdaedfd7915e65d119e79"
 dependencies = [
  "arrayvec",
  "audioadapter",
@@ -3433,7 +3425,8 @@ dependencies = [
 [[package]]
 name = "firewheel-cpal"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "359e39daf84fd3953ab13ee0973c8a2bfca4d0e4771dc895f77886960ed281ea"
 dependencies = [
  "audioadapter-buffers",
  "bevy_platform",
@@ -3448,7 +3441,8 @@ dependencies = [
 [[package]]
 name = "firewheel-graph"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9865b3a42c73e7b414ab969b7d719323ee6481263ecf8136a281a1e0f813179a"
 dependencies = [
  "arrayvec",
  "audioadapter",
@@ -3469,7 +3463,8 @@ dependencies = [
 [[package]]
 name = "firewheel-ircam-hrtf"
 version = "0.6.0"
-source = "git+https://github.com/eswartz/bevy_seedling-fork.git?rev=56e710c04b818189ae064c918150e1ed7a4d44be#56e710c04b818189ae064c918150e1ed7a4d44be"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83ce4dcfa875ad825eea5653c81139bc230789f998faaf25f6edc10dfb4f9992"
 dependencies = [
  "bevy_ecs",
  "bevy_reflect",
@@ -3480,10 +3475,11 @@ dependencies = [
 
 [[package]]
 name = "firewheel-macros"
-version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12cdb7bb5c31719925b4223cd5f5d6109972765b796d906c539f95f9403933a2"
 dependencies = [
- "bevy_macro_utils 0.19.1",
+ "bevy_macro_utils",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -3493,7 +3489,8 @@ dependencies = [
 [[package]]
 name = "firewheel-nodes"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e734e10da166cb305da1d442b96a907bfe563f3aa80b19a78fa38760ae92074"
 dependencies = [
  "bevy_ecs",
  "bevy_platform",
@@ -3508,7 +3505,8 @@ dependencies = [
 [[package]]
 name = "firewheel-rtaudio"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9738d66bf265371bc71840ed654aa7fee74c5d9769a0c12d01c35933db97a815"
 dependencies = [
  "audioadapter-buffers",
  "bevy_platform",
@@ -3522,7 +3520,8 @@ dependencies = [
 [[package]]
 name = "firewheel-symphonium"
 version = "0.15.0"
-source = "git+https://github.com/eswartz/Firewheel-fork.git?rev=0d0e2e33df126a9dc91d815db4c632c8bffa72c1#0d0e2e33df126a9dc91d815db4c632c8bffa72c1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0ca6a7f1576ad1ccb39c46d834e5d554947d66d1e8fca6a4e335bce91bbb2e9"
 dependencies = [
  "bevy_platform",
  "firewheel-core",
