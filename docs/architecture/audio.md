@@ -18,7 +18,7 @@ UI 在 Style 阶段发布 `AudioPreview.settings`，设置页分类切换保留�
 
 普通游戏、检查器和无窗验收都禁用 Bevy 内建音频，由 Seedling 初始化默认设备。`StartStreamError` 记录为 `audio_device_unavailable`，应用继续运行。音频节点、采样池和输出事件同步依赖 `SampleRate`，其他系统错误沿用 Bevy 默认策略。自动化验收通过启动配置控制总音量。 [验收启动准备](../testing/README.md#自动化启动准备)
 
-Seedling 与 Firewheel 使用兼容 Bevy 0.20 的 Git 实现。[Cargo.toml](../../Cargo.toml) 固定完整 `rev`，[Cargo.lock](../../Cargo.lock) 固定解析结果。调整依赖时核对 Bevy 兼容性并运行[音频无窗口验证](../testing/audio.md#音频无窗口验证)。
+Seedling 和其依赖的 Firewheel 来自 crates.io，解析版本见 [Cargo.lock](../../Cargo.lock)。升级 Seedling 时核对 Bevy 兼容性并运行[音频无窗口验证](../testing/audio.md#音频无窗口验证)。
 
 新增素材、事件与通道的接入要求，以及制作、来源与检查入口见 [音频管线](../assets/audio/README.md)，无窗口检查见 [音频验证](../testing/audio.md#音频无窗口验证)。
 
