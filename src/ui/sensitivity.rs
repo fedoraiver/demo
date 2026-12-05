@@ -8,6 +8,7 @@ use bevy::{
     ui_widgets::ImeSystems,
 };
 use bevy::{
+    ecs::query::QueryData,
     input::InputSystems,
     input_focus::{InputFocus, InputFocusSystems, tab_navigation::TabIndex},
     text::{
@@ -185,27 +186,36 @@ fn sync_text(
     }
 }
 
+/// 失焦规范使用可写编辑器，设置请求只读焦点和待提交文本。
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(super) struct SensitivityEditor {
+    pub entity: Entity,
+    pub input: &'static mut SensitivityInput,
+    pub text: &'static mut EditableText,
+}
+
 /// 原生编辑在 PostUpdate 应用后再处理失焦，合法完成才规范两位。
 pub(super) fn normalize_blurred_text(
     focus: Res<InputFocus>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut inputs: Query<(Entity, &mut SensitivityInput, &mut EditableText)>,
+    mut inputs: Query<SensitivityEditor>,
     mut draft: ResMut<SettingsDraft>,
     mut menu: ResMut<MenuState>,
 ) {
     let window_focused = windows.single().is_ok_and(|window| window.focused);
-    for (entity, mut input, mut text) in &mut inputs {
-        let focused = window_focused && focus.get() == Some(entity);
-        if input.was_focused && !focused {
-            if text.is_composing() || text.pending_paste.is_some() {
+    for mut editor in &mut inputs {
+        let focused = window_focused && focus.get() == Some(editor.entity);
+        if editor.input.was_focused && !focused {
+            if editor.text.is_composing() || editor.text.pending_paste.is_some() {
                 continue;
             }
             if draft.normalize_sensitivity() {
-                replace_text(&mut text, &draft.mouse_sensitivity_text);
+                replace_text(&mut editor.text, &draft.mouse_sensitivity_text);
             } else {
                 menu.status = Some(INPUT_ERROR.into());
             }
         }
-        input.was_focused = focused;
+        editor.input.was_focused = focused;
     }
 }

@@ -1,4 +1,4 @@
-//! 拾取与持物同步的具名查询数据；实体筛选和互斥条件仍由各系统声明。
+//! 拾取、挂接和持物同步的具名查询数据；实体筛选和互斥条件仍由各系统声明。
 
 use super::{CarryGrip, HeldAttachment, HeldBy, HeldTarget, HoldingItems, ItemCollider};
 use crate::character::CharacterIntent;
@@ -46,6 +46,33 @@ pub(super) struct HeldPhysics {
     pub attachment: &'static HeldAttachment,
     pub collider: &'static ItemCollider,
     pub body: BodyKinematics,
+}
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(super) struct HeldItemForAttachment {
+    pub entity: Entity,
+    pub held_by: &'static HeldBy,
+    pub proxy: &'static ItemCollider,
+    pub mass: &'static Mass,
+    pub collider: &'static Collider,
+    pub layers: &'static CollisionLayers,
+    pub friction: &'static Friction,
+    pub restitution: &'static Restitution,
+    pub attachment: &'static mut HeldAttachment,
+}
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(super) struct HeldItemForAlignment {
+    pub entity: Entity,
+    pub held_by: &'static HeldBy,
+    pub collider: &'static Collider,
+    pub grip: Option<&'static CarryGrip>,
+    pub attachment: &'static mut HeldAttachment,
+    pub pose: BodyPose,
+    pub velocity: &'static LinearVelocity,
+    pub angular_velocity: &'static AngularVelocity,
 }
 
 #[derive(QueryData)]

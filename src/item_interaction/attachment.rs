@@ -1,8 +1,10 @@
 //! 保留拾取瞬间姿态，并沿连续碰撞查询允许的路径逐步对齐到握点。
 
 use super::{
-    CarryGrip, CarryRotationQuery, HeldAttachment, HeldBy, HeldCollider, HeldCollisionProxy,
-    ItemCollider, Pickable, components::CarryBaseMass, release_item,
+    CarryRotationQuery, HeldAttachment, HeldCollider, HeldCollisionProxy, Pickable,
+    components::CarryBaseMass,
+    queries::{BodyPose, HeldItemForAlignment, HeldItemForAttachment},
+    release_item,
 };
 use crate::{character::Character, settings::PrototypeConfig};
 use avian3d::prelude::*;
@@ -56,39 +58,15 @@ pub(super) fn begin_attachment(
 /// 持握期间只保留人物的 Dynamic，碰到箱子即对同一刚体求解，内部形状自动互不碰撞。
 pub(super) fn finish_attachments(
     mut commands: Commands,
-    mut items: Query<
-        (
-            Entity,
-            &HeldBy,
-            &ItemCollider,
-            &Mass,
-            &Collider,
-            &CollisionLayers,
-            &Friction,
-            &Restitution,
-            &mut HeldAttachment,
-        ),
-        (With<Pickable>, Without<RigidBody>),
-    >,
+    mut items: Query<HeldItemForAttachment, (With<Pickable>, Without<RigidBody>)>,
     holders: Query<(&Mass, Option<&CarryBaseMass>), With<Character>>,
 ) {
-    for (
-        item,
-        held_by,
-        item_collider,
-        mass,
-        collider,
-        layers,
-        friction,
-        restitution,
-        mut attachment,
-    ) in &mut items
-    {
-        if !attachment.pending {
+    for mut item in &mut items {
+        if !item.attachment.pending {
             continue;
         }
-        let holder = held_by.get();
-        let Some(proxy) = item_collider.get() else {
+        let holder = item.held_by.get();
+        let Some(proxy) = item.proxy.get() else {
             continue;
         };
         let Ok((holder_mass, base_mass)) = holders.get(holder) else {
@@ -99,28 +77,29 @@ pub(super) fn finish_attachments(
                 mass: holder_mass.0,
             });
         }
-        commands.entity(holder).insert(Mass(holder_mass.0 + mass.0));
+        let combined_mass = holder_mass.0 + item.mass.0;
+        commands.entity(holder).insert(Mass(combined_mass));
         // RigidBodyColliders 的 linked_spawn 会销毁附属碰撞，因此使用代理保护独立业务箱。
         // 代理复制真实形状和表面配置，不含模型子树，也没有第二个 Dynamic。
         commands
             .entity(proxy)
             .insert((
-                collider.clone(),
-                *layers,
-                *friction,
-                *restitution,
+                item.collider.clone(),
+                *item.layers,
+                *item.friction,
+                *item.restitution,
                 CollisionEventsEnabled,
                 Transform::IDENTITY,
             ))
             .insert(ColliderOf { body: holder })
-            .insert(ColliderTransform::from(attachment.local_pose));
-        if attachment.collider_was_disabled {
+            .insert(ColliderTransform::from(item.attachment.local_pose));
+        if item.attachment.collider_was_disabled {
             commands.entity(proxy).insert(ColliderDisabled);
         }
-        attachment.pending = false;
-        info!(target: "demo::carry", ?item, ?holder, collider = ?proxy,
-            local_position = ?attachment.local_pose.translation,
-            body_mass = holder_mass.0 + mass.0,
+        item.attachment.pending = false;
+        info!(target: "demo::carry", item = ?item.entity, ?holder, collider = ?proxy,
+            local_position = ?item.attachment.local_pose.translation,
+            body_mass = combined_mass,
             reason = "carry_attachment_ready", "Carryable item attached to holder body");
     }
 }
@@ -140,33 +119,18 @@ pub(super) fn align_attachments(
     time: Res<Time<Fixed>>,
     config: Res<PrototypeConfig>,
     safety: CarryRotationQuery,
-    holders: Query<(&Position, &Rotation, &RigidBodyColliders), With<Character>>,
-    mut items: Query<
-        (
-            Entity,
-            &HeldBy,
-            &Collider,
-            Option<&CarryGrip>,
-            &mut HeldAttachment,
-            &Position,
-            &Rotation,
-            &LinearVelocity,
-            &AngularVelocity,
-        ),
-        (With<Pickable>, Without<Character>),
-    >,
+    holders: Query<(BodyPose, &RigidBodyColliders), With<Character>>,
+    mut items: Query<HeldItemForAlignment, (With<Pickable>, Without<Character>)>,
 ) {
-    for (item, held_by, collider, grip, mut attachment, position, rotation, velocity, angular) in
-        &mut items
-    {
-        if attachment.pending {
+    for mut item in &mut items {
+        if item.attachment.pending {
             continue;
         }
-        let Ok((holder_position, holder_rotation, body_colliders)) = holders.get(held_by.get())
-        else {
+        let Ok((holder, body_colliders)) = holders.get(item.held_by.get()) else {
             continue;
         };
-        let target = grip.map_or(config.hold_offset, |grip| grip.offset);
+        let attachment = &mut item.attachment;
+        let target = item.grip.map_or(config.hold_offset, |grip| grip.offset);
         let offset = target - attachment.local_pose.translation;
         let angle = attachment.local_pose.rotation.angle_between(Quat::IDENTITY);
         if offset.length_squared() < ALIGN_POSITION_TOLERANCE_SQUARED_M2
@@ -183,11 +147,11 @@ pub(super) fn align_attachments(
             );
         }
         let holder_pose =
-            Transform::from_translation(holder_position.0).with_rotation(holder_rotation.0);
+            Transform::from_translation(holder.position.0).with_rotation(holder.rotation.0);
         let start = world_pose(holder_pose, attachment.local_pose);
         let end = world_pose(holder_pose, candidate);
         let excluded: Vec<_> = body_colliders.iter().collect();
-        if !safety.pose_path_blocked(collider, start, end, &excluded) {
+        if !safety.pose_path_blocked(item.collider, start, end, &excluded) {
             attachment.local_pose = candidate;
             attachment.blocked_seconds = 0.0;
         } else {
@@ -195,12 +159,12 @@ pub(super) fn align_attachments(
             if attachment.blocked_seconds >= ALIGN_BLOCKED_TIMEOUT {
                 release_item(
                     &mut commands,
-                    item,
-                    Transform::from_translation(position.0)
-                        .with_rotation(rotation.0)
+                    item.entity,
+                    Transform::from_translation(item.pose.position.0)
+                        .with_rotation(item.pose.rotation.0)
                         .with_scale(attachment.local_pose.scale),
-                    velocity.0,
-                    angular.0,
+                    item.velocity.0,
+                    item.angular_velocity.0,
                     "carry_alignment_blocked",
                 );
             }

@@ -8,12 +8,7 @@ pub(super) fn sync_character_facing(
     controllers: Query<ControllerTargets, With<GameplayContext>>,
     mut cameras: Query<(&mut FirstPersonCamera, &CameraTarget)>,
     mut characters: Query<(&mut Transform, &Position, Option<&HoldingItems>), With<Character>>,
-    items: Query<(
-        &Collider,
-        &HeldAttachment,
-        &LinearVelocity,
-        &AngularVelocity,
-    )>,
+    items: Query<HeldItemForTurn>,
     names: Query<&Name>,
     collision: CarryRotationQuery,
 ) {
@@ -42,13 +37,13 @@ pub(super) fn sync_character_facing(
             };
             // 角色胶囊绕 Y 对称，但前伸箱体必须检查整段转向；受阻先卸载，镜头继续自由观察。
             if let Some(item) = holding.and_then(|holding| holding.iter().next())
-                && let Ok((collider, attachment, velocity, angular)) = items.get(item)
+                && let Ok(held) = items.get(item)
                 && let Some(blocker) = collision.yaw_path_blocker(
-                    collider,
+                    held.collider,
                     position.0,
                     transform.rotation,
                     turn,
-                    attachment.local_pose.into(),
+                    held.attachment.local_pose.into(),
                     &[controlled_character.character, item],
                 )
             {
@@ -56,7 +51,7 @@ pub(super) fn sync_character_facing(
                 info!(target: "demo::camera", ?item, holder = ?controlled_character.character,
                     ?blocker, blocker_name = names.get(blocker).map_or("unnamed", Name::as_str),
                     yaw_delta = turn, reason = "turn_collision", "Held item turn blocked");
-                let local = attachment.local_pose;
+                let local = held.attachment.local_pose;
                 let pose = Transform::from_translation(
                     position.0 + transform.rotation * local.translation,
                 )
@@ -66,8 +61,8 @@ pub(super) fn sync_character_facing(
                     &mut commands,
                     item,
                     pose,
-                    velocity.0,
-                    angular.0,
+                    held.linear_velocity.0,
+                    held.angular_velocity.0,
                     "turn_collision",
                 );
             }

@@ -3,6 +3,7 @@
 use super::*;
 use crate::audio::{SoundCue, SoundRequest};
 use bevy::{
+    ecs::query::QueryData,
     picking::{
         PickingSystems,
         hover::Hovered,
@@ -86,13 +87,22 @@ fn clear_cancelled_primary_presses(
     }
 }
 
+/// 保留悬停的新增状态，避免页面重建时播放悬停音。
+#[derive(QueryData)]
+pub(super) struct MenuButtonPointer {
+    entity: Entity,
+    button: &'static MenuButton,
+    hovered: Ref<'static, Hovered>,
+    primary_press: Has<PrimaryPress>,
+}
+
 /// Bevy 原生 UI 已完成按钮命中；这里只读取缓冲的按下事件，不另读 MouseButton。
 pub(super) fn pointer_interaction(
     menu: Res<MenuState>,
     mut focus: ResMut<MenuFocus>,
     mut source: ResMut<MenuInputSource>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    buttons: Query<(Entity, &MenuButton, Ref<Hovered>, Has<PrimaryPress>)>,
+    buttons: Query<MenuButtonPointer>,
     parents: Query<&ChildOf>,
     mut presses: MessageReader<PointerPress>,
     mut requests: MessageWriter<UiRequest>,
@@ -121,17 +131,17 @@ pub(super) fn pointer_interaction(
     {
         let mut entity = press.entity;
         loop {
-            if let Ok((_, button, _, _)) = buttons.get(entity) {
-                clicked = Some(entity);
+            if let Ok(hit) = buttons.get(entity) {
+                clicked = Some(hit.entity);
                 *source = MenuInputSource::Pointer;
-                focus.index = button.index;
+                focus.index = hit.button.index;
                 // 原生 PointerFocus 已给数字框聚焦；不重复排队，以免吞掉紧接着的 Enter。
                 if !matches!(
-                    button.action,
+                    hit.button.action,
                     UiAction::Adjust(_, 0) | UiAction::EditSensitivity
                 ) {
                     requests.write(UiRequest {
-                        action: button.action,
+                        action: hit.button.action,
                     });
                 }
                 break;
@@ -144,13 +154,13 @@ pub(super) fn pointer_interaction(
     }
     let hovered = buttons
         .iter()
-        .find_map(|(entity, _, hovered, pressed)| (hovered.0 || pressed).then_some(entity));
+        .find_map(|hit| (hit.hovered.0 || hit.primary_press).then_some(hit.entity));
     // 键盘原生 Activate 不进入菜单请求；键盘与手柄仍只经过 Enhanced Input。
-    for (entity, button, hovered, pressed) in &buttons {
-        if !pressed && hovered.0 && pointer_moved && clicked != Some(entity) {
-            focus.index = button.index;
-            if *previous_hover != Some(entity) && !hovered.is_added() {
-                sounds.write(SoundRequest::new(SoundCue::MenuHover, entity));
+    for hit in &buttons {
+        if !hit.primary_press && hit.hovered.0 && pointer_moved && clicked != Some(hit.entity) {
+            focus.index = hit.button.index;
+            if *previous_hover != Some(hit.entity) && !hit.hovered.is_added() {
+                sounds.write(SoundRequest::new(SoundCue::MenuHover, hit.entity));
             }
         }
     }
