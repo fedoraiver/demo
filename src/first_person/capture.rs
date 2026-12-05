@@ -19,9 +19,7 @@ pub(super) fn sync_mouse_capture(
     >,
     app_state: Option<Res<State<AppState>>>,
 ) {
-    let running = app_state
-        .as_ref()
-        .is_none_or(|state| *state.get() == AppState::Running);
+    let running = gameplay_running(app_state);
     let Ok((window_entity, window, mut cursor)) = windows.single_mut() else {
         focus_events.clear();
         for mut camera in &mut cameras {

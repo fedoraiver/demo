@@ -94,7 +94,8 @@ pub(crate) fn configure_feature_order(app: &mut App) {
     );
 }
 
-/// 独立功能测试没有应用状态；真实游戏只在 Running 推进玩法。
+/// 仅在 Running 时允许玩法，缺少应用状态的独立测试也允许执行。
+/// 可用作调度条件，也供仍需处理停用流程的系统判断。
 pub(crate) fn gameplay_running(app_state: Option<Res<State<AppState>>>) -> bool {
     app_state.is_none_or(|state| *state.get() == AppState::Running)
 }

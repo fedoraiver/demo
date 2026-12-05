@@ -22,8 +22,8 @@ use windows_sys::Win32::{
 };
 
 use super::geometry::{
-    HEIGHT_UNIT, Margins, Rect, ResizeEdge, WIDTH_UNIT, available_units, constrain_drag,
-    constrain_request, fit_work_area, minimum_units,
+    Margins, Rect, ResizeEdge, WIDTH_UNIT, available_units, constrain_drag, constrain_request,
+    fit_work_area, minimum_units,
 };
 
 const SUBCLASS_ID: usize = 0x4953_4c44;
@@ -184,7 +184,7 @@ fn process_message(
             let reference = window_rect(hwnd)
                 .zip(window_margins(hwnd, state.dpi.get()))
                 .map(|(rect, margins)| {
-                    (rect.right - rect.left - margins.width()) as f64 / WIDTH_UNIT as f64
+                    Rect::from(rect).client_size(margins).width as f64 / WIDTH_UNIT as f64
                 });
             // 系统拖框沿拖动起点产生请求，整个手势固定参考值，避免上次约束反馈成反向放大。
             state.drag_start_units.set(reference);
@@ -195,9 +195,10 @@ fn process_message(
             if let (Some(rect), Some(margins)) =
                 (window_rect(hwnd), window_margins(hwnd, state.dpi.get()))
             {
+                let client = Rect::from(rect).client_size(margins);
                 bevy::log::info!(
-                    physical_width = rect.right - rect.left - margins.width(),
-                    physical_height = rect.bottom - rect.top - margins.height(),
+                    physical_width = client.width,
+                    physical_height = client.height,
                     dpi = state.dpi.get(),
                     reason = "window_size_move_completed",
                     "Native window size and position changed"
@@ -289,8 +290,9 @@ fn process_message(
                 let max_rect = fit_work_area(info.rcWork.into(), margins);
                 let max_units = available_units(info.rcWork.into(), margins);
                 let min_units = minimum_units(state.dpi.get()).min(max_units);
-                limits.ptMinTrackSize.x = min_units * WIDTH_UNIT + margins.width();
-                limits.ptMinTrackSize.y = min_units * HEIGHT_UNIT + margins.height();
+                let (min_width, min_height) = margins.outer_size_for_aspect_units(min_units);
+                limits.ptMinTrackSize.x = min_width;
+                limits.ptMinTrackSize.y = min_height;
                 limits.ptMaxTrackSize.x = max_rect.right - max_rect.left;
                 limits.ptMaxTrackSize.y = max_rect.bottom - max_rect.top;
                 limits.ptMaxSize = limits.ptMaxTrackSize;

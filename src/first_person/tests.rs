@@ -1244,6 +1244,28 @@ mod pose_tests {
         }
 
         #[test]
+        fn capture_releases_for_non_gameplay_states_without_transition_hooks() {
+            for state in [AppState::MainMenu, AppState::Paused] {
+                let (mut app, window, _, camera, controller) = test_app();
+                assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+
+                // 直接设置状态，让 PreUpdate 捕获系统独立完成释放。
+                app.insert_resource(State::new(state));
+                app.update();
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                let cursor = app.world().get::<CursorOptions>(window).unwrap();
+                assert!(cursor.visible);
+                assert_eq!(cursor.grab_mode, CursorGrabMode::None);
+                assert!(
+                    !**app
+                        .world()
+                        .get::<ContextActivity<GameplayContext>>(controller)
+                        .unwrap()
+                );
+            }
+        }
+
+        #[test]
         fn pause_releases_capture_and_resume_skips_free_cursor_motion() {
             let (mut app, window, _, camera, controller) = test_app_with_states(true);
             assert!(app.world().get::<MouseLookState>(camera).unwrap().active);

@@ -49,16 +49,14 @@ pub(super) fn preload_sounds(server: Res<AssetServer>, mut bank: ResMut<SoundBan
     };
     for asset in manifest.assets {
         let handle = server.load::<AudioSample>(asset.path.clone());
-        for cue in SoundCue::ALL {
-            if asset.event_ids.iter().any(|id| id == cue.id()) {
-                bank.sounds.insert(
-                    cue,
-                    LoadedSound {
-                        handle: handle.clone(),
-                        policy: asset.playback.clone(),
-                    },
-                );
-            }
+        for cue in asset.cues() {
+            bank.sounds.insert(
+                cue,
+                LoadedSound {
+                    handle: handle.clone(),
+                    policy: asset.playback.clone(),
+                },
+            );
         }
         info!(target: "demo::audio", asset_id = %asset.id, path = %asset.path, reason = "startup_preload", "Audio asset requested");
     }
@@ -110,13 +108,12 @@ pub(super) fn play_requests(
         let Some(sound) = bank.sounds.get(&request.cue) else {
             continue;
         };
-        let gain = mix.gain();
-        if gain == 0.0 || sound.policy.volume == 0.0 {
+        let Some(gain) = mix.request_mix_gain(sound.policy.volume) else {
             // 静音请求立即消费，恢复音量时不能补播旧交互，也不占冷却或并发。
             debug!(target: "demo::audio", event = request.cue.id(), source = ?request.source,
                 reason = "muted", "Audio cue skipped");
             continue;
-        }
+        };
         let now = time.elapsed_secs_f64();
         let same_cue = counts.get(&request.cue).copied().unwrap_or(0);
         if !sources.contains(sound.handle.id())

@@ -85,61 +85,70 @@ pub(super) fn keyboard_context() -> impl Scene {
     }
 }
 
-/// 按事件所属的上下文查找角色，避免把一个玩家的动作写给其他角色。
+/// 用当前动作值更新对应角色的移动意图。
 pub(super) fn record_movement(
     event: On<Fire<MoveAction>>,
     controllers: Query<&ControlsCharacter, With<GameplayContext>>,
     mut characters: Query<&mut CharacterIntent, With<Character>>,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    if intent.movement != event.value {
-        info!(target: "demo::input", controller = ?event.context, character = ?controlled.character,
-            before = ?intent.movement, after = ?event.value, reason = "move_action",
-            "Character movement input changed");
-        intent.movement = event.value;
-    }
+    update_movement_input(
+        &controllers,
+        &mut characters,
+        event.context,
+        event.value,
+        "move_action",
+    );
 }
 
+/// 移动动作完成时清除对应角色的移动意图。
 pub(super) fn clear_completed_movement(
     event: On<Complete<MoveAction>>,
     controllers: Query<&ControlsCharacter, With<GameplayContext>>,
     mut characters: Query<&mut CharacterIntent, With<Character>>,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    if intent.movement != Vec2::ZERO {
-        info!(target: "demo::input", controller = ?event.context, character = ?controlled.character,
-            before = ?intent.movement, after = ?Vec2::ZERO, reason = "move_action_completed",
-            "Character movement input changed");
-        intent.movement = Vec2::ZERO;
-    }
+    update_movement_input(
+        &controllers,
+        &mut characters,
+        event.context,
+        Vec2::ZERO,
+        "move_action_completed",
+    );
 }
 
+/// 移动动作取消时清除对应角色的移动意图。
 pub(super) fn clear_cancelled_movement(
     event: On<Cancel<MoveAction>>,
     controllers: Query<&ControlsCharacter, With<GameplayContext>>,
     mut characters: Query<&mut CharacterIntent, With<Character>>,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
+    update_movement_input(
+        &controllers,
+        &mut characters,
+        event.context,
+        Vec2::ZERO,
+        "move_action_cancelled",
+    );
+}
+
+/// 通过控制关联路由移动意图，仅在移动轴变化时写入并记录日志。
+fn update_movement_input(
+    controllers: &Query<&ControlsCharacter, With<GameplayContext>>,
+    characters: &mut Query<&mut CharacterIntent, With<Character>>,
+    controller: Entity,
+    movement: Vec2,
+    reason: &'static str,
+) {
+    let Ok(controlled) = controllers.get(controller) else {
         return;
     };
     let Ok(mut intent) = characters.get_mut(controlled.character) else {
         return;
     };
-    if intent.movement != Vec2::ZERO {
-        info!(target: "demo::input", controller = ?event.context, character = ?controlled.character,
-            before = ?intent.movement, after = ?Vec2::ZERO, reason = "move_action_cancelled",
+    if intent.movement != movement {
+        info!(target: "demo::input", ?controller, character = ?controlled.character,
+            before = ?intent.movement, after = ?movement, reason,
             "Character movement input changed");
-        intent.movement = Vec2::ZERO;
+        intent.movement = movement;
     }
 }
 

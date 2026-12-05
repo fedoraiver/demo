@@ -11,7 +11,6 @@
 `FirstPersonPlugin` 使用显式安装的 `bevy_enhanced_input` 注册 `MoveAction`、`LookAction`、`JumpAction` 和 `InteractAction`。设备绑定位于控制者的 `GameplayContext`，Observer 从事件的 `context` 查到对应控制目标，再写入目标状态。
 
 - `ControllerTargets` 读取控制者的 `ControlsCharacter` 和 `ControlsCamera`，供角色朝向与可见性同步使用。
-- `HeldItemForTurn` 提供转向扫掠所需的碰撞形状和挂接姿态，以及受阻释放时使用的线速度和角速度。
 
 移动、跳跃和交互沿下面的路径进入固定模拟：
 

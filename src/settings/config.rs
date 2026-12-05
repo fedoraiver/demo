@@ -1,6 +1,6 @@
 //! 原生设置组和数值范围转换。
 
-use std::{convert::Infallible, num::NonZeroU32};
+use std::{convert::Infallible, num::NonZeroU32, time::Duration};
 
 use bevy::{
     prelude::*,
@@ -69,6 +69,11 @@ impl FpsLimit {
     /// 返回每秒最多更新的次数。
     pub fn get(self) -> u32 {
         self.value.get()
+    }
+
+    /// 返回最短渲染帧间隔，向上取整到整纳秒，保证合法帧率对应正间隔。
+    pub(super) fn minimum_frame_interval(self) -> Duration {
+        Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(self.get())))
     }
 }
 

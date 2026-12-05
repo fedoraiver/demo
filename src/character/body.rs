@@ -1,6 +1,9 @@
 //! 角色的脚底原点、胶囊形状和动态身体配置。
 
-use crate::{physics::GamePhysicsLayer, settings::PrototypeConfig};
+use crate::{
+    physics::{GamePhysicsLayer, dynamic_body_ccd},
+    settings::PrototypeConfig,
+};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
@@ -28,10 +31,7 @@ pub(crate) fn character_body(config: &PrototypeConfig) -> impl Bundle {
         Restitution::new(0.0),
         CollisionLayers::new(GamePhysicsLayer::Character, LayerMask::ALL),
         CollisionEventsEnabled,
-        // Avian 按每步位移与身体最薄尺寸的比例自动启用非线性扫掠。
-        // 半厚度门槛避免普通步行逐帧扫掠建筑网格；保留对动态箱体的高速碰撞保护。
-        SweptCcd::default().with_filter(CcdFilter::ALL),
-        SpeculativeCcd::default(),
+        dynamic_body_ccd(),
         TranslationInterpolation,
     )
 }

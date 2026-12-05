@@ -110,7 +110,7 @@ fn spawn_session(
         .entity(controller)
         .insert(ControlsCamera { camera });
 
-    let cube_size = config.item_half_height * 2.0;
+    let cube_size = config.item_cube_edge_length();
     let cube_mesh = meshes.add(Cuboid::new(cube_size, cube_size, cube_size));
     // 方块底面使用默认握点，中心抬高半边长，使平视时能看到持物。
     let carry_grip = CarryGrip {

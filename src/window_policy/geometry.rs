@@ -14,6 +14,28 @@ pub(super) struct Rect {
     pub(super) bottom: i32,
 }
 
+impl Rect {
+    /// 扣除非客户区后得到物理客户区尺寸，保留不足以容纳边框时的负值。
+    pub(super) fn client_size(self, margins: Margins) -> ClientSize {
+        ClientSize {
+            width: self.right - self.left - margins.width(),
+            height: self.bottom - self.top - margins.height(),
+        }
+    }
+}
+
+/// Win32 客户区的有符号物理像素尺寸。
+pub(super) struct ClientSize {
+    pub(super) width: i32,
+    pub(super) height: i32,
+}
+
+impl ClientSize {
+    fn fitting_units(self) -> i32 {
+        (self.width / WIDTH_UNIT).min(self.height / HEIGHT_UNIT)
+    }
+}
+
 /// 用拖边身份决定对边或相对角锚点，不保存额外的全局拖动状态。
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ResizeEdge {
@@ -43,6 +65,14 @@ impl Margins {
     pub(super) fn height(self) -> i32 {
         self.top + self.bottom
     }
+
+    /// 从已选定的客户区比例单位和边框计算外框的物理尺寸。
+    pub(super) fn outer_size_for_aspect_units(self, units: i32) -> (i32, i32) {
+        (
+            units * WIDTH_UNIT + self.width(),
+            units * HEIGHT_UNIT + self.height(),
+        )
+    }
 }
 
 pub(super) fn minimum_units(dpi: u32) -> i32 {
@@ -53,9 +83,7 @@ pub(super) fn minimum_units(dpi: u32) -> i32 {
 }
 
 pub(super) fn available_units(work: Rect, margins: Margins) -> i32 {
-    ((work.right - work.left - margins.width()) / WIDTH_UNIT)
-        .min((work.bottom - work.top - margins.height()) / HEIGHT_UNIT)
-        .max(1)
+    work.client_size(margins).fitting_units().max(1)
 }
 
 fn bounded_units(units: i32, dpi: u32, work: Option<Rect>, margins: Margins) -> i32 {
@@ -68,8 +96,7 @@ fn bounded_units(units: i32, dpi: u32, work: Option<Rect>, margins: Margins) -> 
 
 pub(super) fn fit_work_area(work: Rect, margins: Margins) -> Rect {
     let units = available_units(work, margins);
-    let width = units * WIDTH_UNIT + margins.width();
-    let height = units * HEIGHT_UNIT + margins.height();
+    let (width, height) = margins.outer_size_for_aspect_units(units);
     let left = work.left + (work.right - work.left - width) / 2;
     let top = work.top + (work.bottom - work.top - height) / 2;
     Rect {
@@ -86,11 +113,9 @@ pub(super) fn constrain_request(
     dpi: u32,
     work: Option<Rect>,
 ) -> Rect {
-    let units = ((rect.right - rect.left - margins.width()) / WIDTH_UNIT)
-        .min((rect.bottom - rect.top - margins.height()) / HEIGHT_UNIT);
+    let units = rect.client_size(margins).fitting_units();
     let units = bounded_units(units, dpi, work, margins);
-    let width = units * WIDTH_UNIT + margins.width();
-    let height = units * HEIGHT_UNIT + margins.height();
+    let (width, height) = margins.outer_size_for_aspect_units(units);
     let mut left = rect.left + (rect.right - rect.left - width) / 2;
     let mut top = rect.top + (rect.bottom - rect.top - height) / 2;
     if let Some(work) = work {
@@ -113,8 +138,9 @@ pub(super) fn constrain_drag(
     work: Option<Rect>,
     reference_units: Option<f64>,
 ) -> Rect {
-    let horizontal_units = (rect.right - rect.left - margins.width()) as f64 / WIDTH_UNIT as f64;
-    let vertical_units = (rect.bottom - rect.top - margins.height()) as f64 / HEIGHT_UNIT as f64;
+    let client = rect.client_size(margins);
+    let horizontal_units = client.width as f64 / WIDTH_UNIT as f64;
+    let vertical_units = client.height as f64 / HEIGHT_UNIT as f64;
     let units = match edge {
         ResizeEdge::Left | ResizeEdge::Right => horizontal_units,
         ResizeEdge::Top | ResizeEdge::Bottom => vertical_units,
@@ -133,8 +159,7 @@ pub(super) fn constrain_drag(
         }
     };
     let units = bounded_units(units.round() as i32, dpi, work, margins);
-    let width = units * WIDTH_UNIT + margins.width();
-    let height = units * HEIGHT_UNIT + margins.height();
+    let (width, height) = margins.outer_size_for_aspect_units(units);
     // 单边缩放保持对边与另一轴中心；角缩放保持相对角，避免拖左上角时窗口漂移。
     let left = match edge {
         ResizeEdge::Left | ResizeEdge::TopLeft | ResizeEdge::BottomLeft => rect.right - width,

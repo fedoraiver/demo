@@ -1,8 +1,7 @@
 //! 共享同一局部挂接姿态，分别同步真实物理坐标与当前渲染帧的插值呈现。
 
 use super::{
-    HeldCollisionProxy, Pickable,
-    attachment::world_pose,
+    CarryGrip, HeldCollisionProxy, Pickable, held_world_pose,
     queries::{HeldColliderPose, HeldPhysics, HeldPresentation, HolderPhysics},
 };
 use crate::{character::Character, settings::PrototypeConfig};
@@ -29,9 +28,9 @@ pub(super) fn sync_held_physics(
         let Ok(holder) = holders.get(item.held_by.get()) else {
             continue;
         };
-        let pose = world_pose(
-            Transform::from_translation(holder.pose.position.0)
-                .with_rotation(holder.pose.rotation.0),
+        let pose = held_world_pose(
+            holder.pose.position.0,
+            holder.pose.rotation.0,
             item.attachment.local_pose,
         );
         // 无 ChildOf 的代理偏移由本系统唯一维护，真实碰撞和独立模型根读取同一局部姿态。
@@ -68,13 +67,14 @@ pub(super) fn sync_held_presentation(
         let Ok(holder) = holders.get(item.held_by.get()) else {
             continue;
         };
-        item.target.translation = holder.translation
-            + holder.rotation * item.grip.map_or(config.hold_offset, |grip| grip.offset);
+        item.target.translation =
+            holder.translation + holder.rotation * CarryGrip::resolve_offset(item.grip, &config);
         item.target.rotation = holder.rotation;
         if let Some(attachment) = item.attachment
             && !attachment.pending
         {
-            *item.transform = world_pose(*holder, attachment.local_pose);
+            *item.transform =
+                held_world_pose(holder.translation, holder.rotation, attachment.local_pose);
         }
     }
 }

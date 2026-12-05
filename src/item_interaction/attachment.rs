@@ -1,7 +1,7 @@
 //! 保留拾取瞬间姿态，并沿连续碰撞查询允许的路径逐步对齐到握点。
 
 use super::{
-    CarryRotationQuery, HeldAttachment, HeldCollider, HeldCollisionProxy, Pickable,
+    CarryGrip, CarryRotationQuery, HeldAttachment, HeldCollider, HeldCollisionProxy, Pickable,
     components::CarryBaseMass,
     queries::{BodyPose, HeldItemForAlignment, HeldItemForAttachment},
     release_item,
@@ -104,12 +104,16 @@ pub(super) fn finish_attachments(
     }
 }
 
-/// 物理使用 Position / Rotation，呈现使用 Transform；局部挂接姿态是两者共同的唯一来源。
-pub(super) fn world_pose(holder: Transform, local: Transform) -> Transform {
+/// 用持有者的位置与旋转将局部挂接姿态转为世界姿态，保留物品自己的缩放。
+pub(super) fn held_world_pose(
+    holder_position: Vec3,
+    holder_rotation: Quat,
+    local_pose: Transform,
+) -> Transform {
     Transform {
-        translation: holder.translation + holder.rotation * local.translation,
-        rotation: holder.rotation * local.rotation,
-        scale: local.scale,
+        translation: holder_position + holder_rotation * local_pose.translation,
+        rotation: holder_rotation * local_pose.rotation,
+        scale: local_pose.scale,
     }
 }
 
@@ -130,7 +134,7 @@ pub(super) fn align_attachments(
             continue;
         };
         let attachment = &mut item.attachment;
-        let target = item.grip.map_or(config.hold_offset, |grip| grip.offset);
+        let target = CarryGrip::resolve_offset(item.grip, &config);
         let offset = target - attachment.local_pose.translation;
         let angle = attachment.local_pose.rotation.angle_between(Quat::IDENTITY);
         if offset.length_squared() < ALIGN_POSITION_TOLERANCE_SQUARED_M2
@@ -146,10 +150,8 @@ pub(super) fn align_attachments(
                 (ALIGN_ANGULAR_SPEED * time.delta_secs() / angle).min(1.0),
             );
         }
-        let holder_pose =
-            Transform::from_translation(holder.position.0).with_rotation(holder.rotation.0);
-        let start = world_pose(holder_pose, attachment.local_pose);
-        let end = world_pose(holder_pose, candidate);
+        let start = held_world_pose(holder.position.0, holder.rotation.0, attachment.local_pose);
+        let end = held_world_pose(holder.position.0, holder.rotation.0, candidate);
         let excluded: Vec<_> = body_colliders.iter().collect();
         if !safety.pose_path_blocked(item.collider, start, end, &excluded) {
             attachment.local_pose = candidate;

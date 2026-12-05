@@ -5,7 +5,8 @@ mod collision;
 mod tests;
 
 pub(crate) use collision::{
-    GamePhysicsLayer, held_collision_layers, item_collision_layers, world_collision_layers,
+    GamePhysicsLayer, dynamic_body_ccd, held_collision_layers, item_collision_layers,
+    world_collision_layers,
 };
 #[cfg(test)]
 pub(crate) use tests::ground_body;

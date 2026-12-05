@@ -5,11 +5,13 @@ use std::time::Duration;
 use avian3d::prelude::{CollisionLayers, LinearVelocity, Position};
 use bevy::{
     asset::AssetPlugin,
+    camera::primitives::Aabb,
     ecs::relationship::Relationship,
     input::{
         ButtonState, InputPlugin,
         keyboard::{Key, KeyboardInput},
     },
+    mesh::VertexAttributeValues,
     scene::ScenePlugin,
     state::app::StatesPlugin,
     time::TimeUpdateStrategy,
@@ -100,8 +102,13 @@ fn key(app: &mut App, state: ButtonState) {
 
 #[test]
 fn startup_spawns_complete_geometry_bodies_and_controller() {
+    const CUBE_HALF_HEIGHT_M: f32 = 0.4;
+    const SIZE_TOLERANCE_M: f32 = 0.001;
+
     let mut app = scene_app(false);
-    app.world_mut().resource_mut::<PrototypeConfig>().ground_y = 2.0;
+    let mut config = app.world_mut().resource_mut::<PrototypeConfig>();
+    config.ground_y = 2.0;
+    config.item_half_height = CUBE_HALF_HEIGHT_M;
     app.update();
     let world = app.world_mut();
     let config = world.resource::<PrototypeConfig>().clone();
@@ -145,16 +152,40 @@ fn startup_spawns_complete_geometry_bodies_and_controller() {
     );
 
     let items: Vec<_> = world
-        .query_filtered::<(&Transform, &Collider, &RigidBody, &Mesh3d), With<Pickable>>()
+        .query_filtered::<(&Transform, &Collider, &RigidBody, &Mesh3d, &CarryGrip), With<Pickable>>(
+        )
         .iter(world)
         .collect();
     assert_eq!(items.len(), 3);
-    for (pose, collider, body, mesh) in items {
+    let expected_half_extents = Vec3::splat(CUBE_HALF_HEIGHT_M);
+    for (pose, collider, body, mesh, grip) in items {
         assert_eq!(*body, RigidBody::Dynamic);
         let bounds = collider.shape_scaled().compute_local_aabb();
-        assert!((bounds.extents().x - 0.6).abs() < 0.001);
-        assert!((pose.translation.y + bounds.mins.y - config.ground_y).abs() < 0.001);
-        assert!(world.resource::<Assets<Mesh>>().get(&mesh.0).is_some());
+        assert!(
+            bounds
+                .mins
+                .abs_diff_eq(-expected_half_extents, SIZE_TOLERANCE_M)
+        );
+        assert!(
+            bounds
+                .maxs
+                .abs_diff_eq(expected_half_extents, SIZE_TOLERANCE_M)
+        );
+        assert!((pose.translation.y + bounds.mins.y - config.ground_y).abs() < SIZE_TOLERANCE_M);
+        assert!(grip.offset.abs_diff_eq(
+            config.hold_offset + Vec3::Y * CUBE_HALF_HEIGHT_M,
+            SIZE_TOLERANCE_M,
+        ));
+
+        let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+        let VertexAttributeValues::Float32x3(positions) =
+            mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+        else {
+            panic!("Expected Float32x3 vertex positions for a cube");
+        };
+        let mesh_bounds = Aabb::enclosing(positions.iter().copied().map(Vec3::from_array)).unwrap();
+        assert!(Vec3::from(mesh_bounds.min()).abs_diff_eq(bounds.mins, SIZE_TOLERANCE_M));
+        assert!(Vec3::from(mesh_bounds.max()).abs_diff_eq(bounds.maxs, SIZE_TOLERANCE_M));
     }
     assert_eq!(world.query::<&DirectionalLight>().iter(world).count(), 1);
     assert_eq!(world.query::<&Camera3d>().iter(world).count(), 1);

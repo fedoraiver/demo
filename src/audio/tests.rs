@@ -48,6 +48,40 @@ fn registered_events_require_their_declared_categories() {
 }
 
 #[test]
+fn cues_follow_registration_order_and_require_one_asset_per_event() {
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    let assets = manifest["assets"].as_array_mut().unwrap();
+    let hover_index = assets
+        .iter()
+        .position(|asset| asset["id"] == "menu_hover")
+        .unwrap();
+    let hover_asset = assets.remove(hover_index);
+    let shared_asset = assets
+        .iter_mut()
+        .find(|asset| asset["id"] == "menu_cancel")
+        .unwrap();
+    shared_asset["event_ids"] =
+        serde_json::json!(["menu_cancel", "future_effect", "menu_hover", "menu_cancel"]);
+
+    let parsed = Manifest::parse(&manifest.to_string()).unwrap();
+    let shared_asset = parsed
+        .assets
+        .iter()
+        .find(|asset| asset.id == "menu_cancel")
+        .unwrap();
+    assert_eq!(
+        shared_asset.cues().collect::<Vec<_>>(),
+        [SoundCue::MenuHover, SoundCue::MenuCancel]
+    );
+
+    manifest["assets"].as_array_mut().unwrap().push(hover_asset);
+    assert_eq!(
+        Manifest::parse(&manifest.to_string()).err().as_deref(),
+        Some("Invalid one-shot event mapping: menu_hover")
+    );
+}
+
+#[test]
 fn playback_limits_cover_same_frame_cooldown_and_global_cap() {
     let policy = PlaybackPolicy {
         volume: 0.7,
@@ -65,19 +99,25 @@ fn playback_limits_cover_same_frame_cooldown_and_global_cap() {
 #[test]
 fn audio_mix_preserves_asset_balance_and_multiplies_master_and_ui_volume() {
     let mut mix = AudioMix::default();
-    assert_eq!(mix.gain(), MASTER_GAIN);
     for asset_volume in [0.2, 0.5, 1.0] {
-        let actual = amplitude_volume(mix.gain()).amp() * amplitude_volume(asset_volume).amp();
+        assert_eq!(mix.request_mix_gain(asset_volume), Some(MASTER_GAIN));
+        let actual = mix.pool_volume().amp() * amplitude_volume(asset_volume).amp();
         assert!((f64::from(actual) - MASTER_GAIN * asset_volume).abs() < 1e-6);
     }
+    assert_eq!(mix.request_mix_gain(0.0), None);
+    // 非零素材倍率即使超出采样器可表示的振幅范围，仍保留排队资格。
+    let tiny_asset_volume = f64::from_bits(1);
+    assert_eq!(mix.request_mix_gain(tiny_asset_volume), Some(MASTER_GAIN));
+    assert_eq!(amplitude_volume(tiny_asset_volume).amp(), 0.0);
     mix.settings.ui_volume = 60;
     mix.settings.master_volume = 50;
-    assert_eq!(mix.gain(), 0.075);
-    assert!((f64::from(amplitude_volume(mix.gain()).amp()) - 0.075).abs() < 1e-6);
+    assert_eq!(mix.request_mix_gain(1.0), Some(0.075));
+    assert!((f64::from(mix.pool_volume().amp()) - 0.075).abs() < 1e-6);
     mix.settings.master_volume = 0;
-    assert_eq!(mix.gain(), 0.0);
-    assert_eq!(amplitude_volume(mix.gain()), Volume::SILENT);
-    assert_eq!(amplitude_volume(mix.gain()).amp(), 0.0);
+    assert_eq!(mix.request_mix_gain(1.0), None);
+    let silent = mix.pool_volume();
+    assert_eq!(silent, Volume::SILENT);
+    assert_eq!(silent.amp(), 0.0);
 }
 
 #[test]
@@ -205,7 +245,7 @@ fn queued_test_app() -> App {
         let asset = manifest
             .assets
             .iter()
-            .find(|asset| asset.event_ids.iter().any(|id| id == cue.id()))
+            .find(|asset| asset.cues().any(|mapped| mapped == cue))
             .unwrap();
         let path = audio_asset_path(&asset.path);
         let sample = decode_sample(&path);
@@ -342,24 +382,32 @@ fn pool_volume_updates_queued_players_without_changing_asset_gain() {
         (entity, player.volume)
     };
     assert!((f64::from(original_volume.amp()) - asset_gain).abs() < 1e-6);
-    for settings in [
-        AudioSettings {
-            master_volume: 1,
-            ui_volume: 1,
-        },
-        AudioSettings {
-            master_volume: 50,
-            ui_volume: 60,
-        },
-        AudioSettings {
-            master_volume: 0,
-            ui_volume: 100,
-        },
-        AudioSettings::default(),
+    for (settings, expected) in [
+        (
+            AudioSettings {
+                master_volume: 1,
+                ui_volume: 1,
+            },
+            0.000025,
+        ),
+        (
+            AudioSettings {
+                master_volume: 50,
+                ui_volume: 60,
+            },
+            0.075,
+        ),
+        (
+            AudioSettings {
+                master_volume: 0,
+                ui_volume: 100,
+            },
+            0.0,
+        ),
+        (AudioSettings::default(), MASTER_GAIN),
     ] {
         app.world_mut().resource_mut::<AudioPreview>().settings = Some(settings);
         app.update();
-        let expected = app.world().resource::<AudioMix>().gain();
         let world = app.world_mut();
         let mut query = world.query_filtered::<&VolumeNode, With<SamplerPool<UiPool>>>();
         let pool = query.single(world).unwrap();

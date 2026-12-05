@@ -1,7 +1,7 @@
 //! 草稿保留自定义值与输入文本，在应用边界统一校验。
 
 use bevy::prelude::*;
-use std::io;
+use std::fmt;
 
 use super::{
     AudioSettings, CameraSettings, DEFAULT_MOUSE_SENSITIVITY_UNITS, GameSettings, MAX_AUDIO_VOLUME,
@@ -12,6 +12,32 @@ use super::{
 
 // 菜单步进只作用于离散调整字段，不参与持久化校验。
 const VOLUME_STEP: i16 = 5;
+
+/// 草稿提交失败的原因，供调用方显示相应提示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DraftValidationError {
+    SensitivityText,
+    FrameRate,
+    StoredSensitivity,
+    AudioVolume,
+}
+
+impl fmt::Display for DraftValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SensitivityText => formatter
+                .write_str("Mouse sensitivity multiplier must be finite and between 0.01 and 10."),
+            Self::FrameRate => formatter.write_str("max_fps must be at least 60"),
+            Self::StoredSensitivity => write!(
+                formatter,
+                "camera mouse_sensitivity must be finite and between {MIN_MOUSE_SENSITIVITY} and {MAX_MOUSE_SENSITIVITY}"
+            ),
+            Self::AudioVolume => formatter.write_str("audio volume must be between 0 and 100"),
+        }
+    }
+}
+
+impl std::error::Error for DraftValidationError {}
 
 /// 设置草稿中的可修改字段。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,32 +89,19 @@ impl SettingsDraft {
     }
 
     /// 统一校验草稿；未编辑的灵敏度保留原值，主动编辑后按 0.01 倍率转换为角速度。
-    pub fn to_settings(&self) -> io::Result<GameSettings> {
-        let multiplier = self.sensitivity_multiplier().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Mouse sensitivity multiplier must be finite and between 0.01 and 10.",
-            )
-        })?;
+    pub(super) fn to_settings(&self) -> Result<GameSettings, DraftValidationError> {
+        let multiplier = self
+            .sensitivity_multiplier()
+            .ok_or(DraftValidationError::SensitivityText)?;
         let sensitivity = self
             .unedited_sensitivity()
             .unwrap_or(multiplier * MOUSE_SENSITIVITY_PER_UNIT);
-        let max_fps = FpsLimit::new(self.max_fps).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "max_fps must be at least 60")
-        })?;
+        let max_fps = FpsLimit::new(self.max_fps).ok_or(DraftValidationError::FrameRate)?;
         if !is_valid_mouse_sensitivity(sensitivity) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "camera mouse_sensitivity must be finite and between {MIN_MOUSE_SENSITIVITY} and {MAX_MOUSE_SENSITIVITY}"
-                ),
-            ));
+            return Err(DraftValidationError::StoredSensitivity);
         }
         if self.audio.master_volume > MAX_AUDIO_VOLUME || self.audio.ui_volume > MAX_AUDIO_VOLUME {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "audio volume must be between 0 and 100",
-            ));
+            return Err(DraftValidationError::AudioVolume);
         }
         Ok(GameSettings {
             max_fps,

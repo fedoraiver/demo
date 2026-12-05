@@ -14,7 +14,7 @@ use bevy::{
 };
 
 /// 转向受阻与主动松手共用卸载入口，调用方提供解除前的安全世界姿态和真实速度。
-pub(crate) fn release_item(
+pub(super) fn release_item(
     commands: &mut Commands,
     item: Entity,
     pose: Transform,

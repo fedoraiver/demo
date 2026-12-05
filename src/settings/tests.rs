@@ -1,4 +1,5 @@
 use bevy::{
+    ecs::system::RunSystemOnce,
     log::{
         tracing::{self, Level},
         tracing_subscriber::{self, fmt::MakeWriter},
@@ -7,13 +8,11 @@ use bevy::{
         TypeRegistry,
         serde::{TypedReflectDeserializer, TypedReflectSerializer},
     },
-    settings::SaveSettingsSync,
 };
 use serde::de::DeserializeSeed;
 use serde_json::{Value, json};
 use std::{
     any::TypeId,
-    io,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -40,13 +39,32 @@ fn bevy_settings_load_and_save_game_configuration() {
         app
     };
     let mut app = new_app();
+    let apply_fps =
+        |In(max_fps): In<u32>, mut settings: ResMut<GameSettings>, mut commands: Commands| {
+            let draft = SettingsDraft {
+                max_fps,
+                ..SettingsDraft::from_settings(&settings)
+            };
+            apply_draft(&draft, settings.reborrow(), &mut commands)
+        };
+
+    app.world_mut().clear_trackers();
+    assert_eq!(
+        app.world_mut().run_system_once_with(apply_fps, 59).unwrap(),
+        Err(DraftValidationError::FrameRate)
+    );
+    assert!(!app.world().resource_ref::<GameSettings>().is_changed());
+    assert!(!file.exists());
     assert_eq!(
         *app.world().resource::<GameSettings>(),
         GameSettings::default()
     );
-    app.world_mut().resource_mut::<GameSettings>().max_fps = FpsLimit::new(120).unwrap();
-    app.world_mut().commands().queue(SaveSettingsSync::Always);
-    app.world_mut().flush();
+
+    app.world_mut()
+        .run_system_once_with(apply_fps, 120)
+        .unwrap()
+        .unwrap();
+    assert_eq!(app.world().resource::<GameSettings>().max_fps.get(), 120);
 
     let reload = new_app();
     let saved_fps = reload.world().resource::<GameSettings>().max_fps.get();
@@ -199,20 +217,26 @@ fn warning_number(line: &str, field_prefix: &str) -> Option<f64> {
 
 #[test]
 fn invalid_drafts_are_rejected_instead_of_applying_defaults() {
-    for draft in [
-        SettingsDraft {
-            max_fps: 59,
-            ..default()
-        },
-        SettingsDraft {
-            audio: AudioSettings {
-                master_volume: 101,
+    for (draft, error) in [
+        (
+            SettingsDraft {
+                max_fps: 59,
                 ..default()
             },
-            ..default()
-        },
+            DraftValidationError::FrameRate,
+        ),
+        (
+            SettingsDraft {
+                audio: AudioSettings {
+                    master_volume: 101,
+                    ..default()
+                },
+                ..default()
+            },
+            DraftValidationError::AudioVolume,
+        ),
     ] {
-        assert!(draft.to_settings().is_err());
+        assert_eq!(draft.to_settings(), Err(error));
     }
 }
 
@@ -278,8 +302,8 @@ fn draft_preserves_unedited_sensitivity_precision_while_other_fields_change() {
     let draft = SettingsDraft::from_settings(&below_minimum);
     assert_eq!(draft.mouse_sensitivity_text, "0.01");
     assert_eq!(
-        draft.to_settings().unwrap_err().kind(),
-        io::ErrorKind::InvalidInput
+        draft.to_settings().unwrap_err(),
+        DraftValidationError::StoredSensitivity
     );
 }
 
@@ -455,8 +479,8 @@ fn sensitivity_multiplier_validates_raw_text_before_quantizing_and_normalizing()
         assert!(!draft.normalize_sensitivity(), "{invalid}");
         assert_eq!(draft.mouse_sensitivity_text, invalid);
         assert_eq!(
-            draft.to_settings().unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
+            draft.to_settings().unwrap_err(),
+            DraftValidationError::SensitivityText
         );
     }
     draft.set_sensitivity_multiplier(1.23);

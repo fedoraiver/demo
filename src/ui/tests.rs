@@ -1146,6 +1146,18 @@ mod page_refresh_tests {
             app.world().resource::<MenuState>().status.as_deref(),
             Some(super::super::sensitivity::INPUT_ERROR)
         );
+        request_action(&mut app, UiAction::ApplySettings);
+        assert_eq!(
+            app.world().resource::<MenuState>().status.as_deref(),
+            Some("Finish the current text input before applying.")
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::settings::GameSettings>()
+                .camera
+                .mouse_sensitivity,
+            crate::settings::DEFAULT_MOUSE_SENSITIVITY
+        );
         app.world_mut().write_message(Ime::Commit {
             window,
             value: "00".into(),
@@ -1200,19 +1212,18 @@ mod page_refresh_tests {
             .unwrap()
             .queue_edit(TextEdit::SelectAll);
         app.update();
-        // 注入已完成的剪贴板读取，让原生粘贴处理执行，同时不读写用户的系统剪贴板。
+        // 让原生编辑器在 Apply 同帧处理已完成的读取，不访问系统剪贴板。
         app.world_mut()
             .get_mut::<EditableText>(input)
             .unwrap()
             .pending_paste = Some(ClipboardRead::Ready(Ok("1.234".into())));
-        app.update();
+        request_action(&mut app, UiAction::ApplySettings);
         assert_eq!(
             app.world()
                 .resource::<SettingsDraft>()
                 .mouse_sensitivity_text,
-            "1.234"
+            "1.23"
         );
-        request_action(&mut app, UiAction::ApplySettings);
         let committed = app
             .world()
             .resource::<GameSettings>()
@@ -1325,13 +1336,8 @@ mod page_refresh_tests {
         );
         request_action(&mut app, UiAction::Back);
         assert_eq!(
-            app.world()
-                .resource::<SettingsDraft>()
-                .to_settings()
-                .unwrap()
-                .camera
-                .mouse_sensitivity,
-            committed
+            app.world().resource::<SettingsDraft>(),
+            &SettingsDraft::from_settings(app.world().resource::<GameSettings>()),
         );
     }
 

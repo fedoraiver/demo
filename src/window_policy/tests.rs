@@ -257,6 +257,48 @@ mod geometry_tests {
             }
         }
     }
+
+    #[test]
+    fn corner_drag_without_reference_rounds_projection_and_size_requests_fit() {
+        // 横纵轴各有 80.5 和 77 个比例单位，角拖投影取 80，尺寸请求按短轴取 77。
+        let proposed = Rect {
+            left: -1500,
+            top: -50,
+            right: -196,
+            bottom: 682,
+        };
+        let dragged = constrain_drag(proposed, ResizeEdge::BottomRight, MARGINS, 96, None, None);
+        assert_eq!(
+            dragged,
+            Rect {
+                right: -204,
+                bottom: 709,
+                ..proposed
+            }
+        );
+
+        let requested = constrain_request(proposed, MARGINS, 96, None);
+        assert_eq!(
+            requested,
+            Rect {
+                left: -1472,
+                right: -224,
+                ..proposed
+            }
+        );
+    }
+
+    #[test]
+    fn work_area_smaller_than_margins_keeps_at_least_one_aspect_unit() {
+        let tiny = Rect {
+            right: 8,
+            bottom: 8,
+            ..Default::default()
+        };
+        let client = tiny.client_size(MARGINS);
+        assert_eq!((client.width, client.height), (-8, -31));
+        assert_eq!(available_units(tiny, MARGINS), 1);
+    }
 }
 
 #[cfg(target_os = "macos")]

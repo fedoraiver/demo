@@ -301,7 +301,7 @@ fn scrollbar_pointer_source(_: On<PointerPress>, mut source: ResMut<MenuInputSou
 
 /// 滚轮落在右侧轨道或滑块时仍控制其目标区域，不另行消费底层 MouseWheel。
 fn scroll_over_settings_scrollbar(
-    mut event: On<PointerScroll>,
+    event: On<PointerScroll>,
     state: Option<Res<MenuState>>,
     tracks: Query<&Scrolls, With<SettingsScrollbar>>,
     mut areas: Query<ScrollViewport, With<MenuScroll>>,
@@ -315,9 +315,7 @@ fn scroll_over_settings_scrollbar(
     let Ok(mut area) = areas.get_mut(scrolls.get()) else {
         return;
     };
-    area.position.y = (area.position.y - wheel_delta(event.unit, event.y))
-        .clamp(0.0, vertical_scroll_range(area.node));
-    event.propagate(false);
+    consume_settings_wheel(event, &mut area.position, area.node);
 }
 
 /// 根据实际内容和轨道占用计算逻辑纵向滚动范围。
@@ -326,11 +324,18 @@ pub(super) fn vertical_scroll_range(node: &ComputedNode) -> f32 {
         * node.inverse_scale_factor()
 }
 
-fn wheel_delta(unit: MouseScrollUnit, y: f32) -> f32 {
-    match unit {
-        MouseScrollUnit::Line => y * WHEEL_LINE_SCROLL_PX,
-        MouseScrollUnit::Pixel => y,
-    }
+/// 有效设置滚动区消费滚轮事件，即使已经滚到边界。
+fn consume_settings_wheel(
+    mut event: On<PointerScroll>,
+    position: &mut ScrollPosition,
+    node: &ComputedNode,
+) {
+    let delta = match event.unit {
+        MouseScrollUnit::Line => event.y * WHEEL_LINE_SCROLL_PX,
+        MouseScrollUnit::Pixel => event.y,
+    };
+    position.y = (position.y - delta).clamp(0.0, vertical_scroll_range(node));
+    event.propagate(false);
 }
 
 /// 鼠标滚轮使用 Bevy UI 的指针事件；不另行读取底层滚轮，避免重复滚动。
@@ -355,7 +360,7 @@ pub(super) fn scroll_area(theme: &UiTheme) -> impl Scene + use<> {
 }
 
 fn scroll_menu(
-    mut event: On<PointerScroll>,
+    event: On<PointerScroll>,
     state: Option<Res<MenuState>>,
     mut areas: Query<ScrollViewport, With<MenuScroll>>,
 ) {
@@ -365,9 +370,7 @@ fn scroll_menu(
     let Ok(mut area) = areas.get_mut(event.entity) else {
         return;
     };
-    area.position.y = (area.position.y - wheel_delta(event.unit, event.y))
-        .clamp(0.0, vertical_scroll_range(area.node));
-    event.propagate(false);
+    consume_settings_wheel(event, &mut area.position, area.node);
 }
 
 /// 短窗口中键盘仍能访问所有按钮；新页面先等布局完成，再滚到焦点所在区域。

@@ -1,7 +1,16 @@
-//! 世界、角色与物品的碰撞层约定，以及接触开始和结束的离散日志。
+//! 碰撞检测配置、碰撞层约定和接触变化日志。
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
+
+/// 动态刚体扫掠所有刚体类别，并按速度扩张预测邻域以覆盖高速相向运动。
+pub(crate) fn dynamic_body_ccd() -> impl Bundle {
+    // 保留 Avian 按最薄尺寸启用非线性扫掠的门槛，避免低速时持续扫掠静态网格。
+    (
+        SweptCcd::default().with_filter(CcdFilter::ALL),
+        SpeculativeCcd::default(),
+    )
+}
 
 /// 世界、角色与物品的碰撞分类。
 #[derive(PhysicsLayer, Default)]

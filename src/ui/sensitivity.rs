@@ -34,6 +34,11 @@ pub(super) struct SensitivityEditing {
 
 pub(super) const INPUT_ERROR: &str = "Enter a mouse sensitivity from 0.01 to 10.00.";
 
+/// 等待原生编辑器结束输入法组合并处理完粘贴，再提交或规范化灵敏度文本。
+pub(super) fn can_commit_text(text: &EditableText) -> bool {
+    !text.is_composing() && text.pending_paste.is_none()
+}
+
 pub(super) fn register(app: &mut App) {
     app.init_resource::<InputFocus>()
         .init_resource::<SensitivityEditing>()
@@ -207,7 +212,7 @@ pub(super) fn normalize_blurred_text(
     for mut editor in &mut inputs {
         let focused = window_focused && focus.get() == Some(editor.entity);
         if editor.input.was_focused && !focused {
-            if editor.text.is_composing() || editor.text.pending_paste.is_some() {
+            if !can_commit_text(&editor.text) {
                 continue;
             }
             if draft.normalize_sensitivity() {

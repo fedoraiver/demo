@@ -916,11 +916,19 @@ mod frame_tests {
             .resource::<GameSettings>()
             .camera
             .mouse_sensitivity;
-        fixture.app.world_mut().write_message(MouseMotion {
+        let fixed_before = fixture.app.world().resource::<Time<Fixed>>().elapsed();
+        let linear_before = Vec3::new(1.0, 2.0, 0.5);
+        let angular_before = Vec3::new(0.5, 1.0, 0.0);
+        // 在转向帧前写入箱体速度，以辨别释放时读取的实际速度与持物同步派生的速度。
+        let world = fixture.app.world_mut();
+        world.get_mut::<LinearVelocity>(fixture.item).unwrap().0 = linear_before;
+        world.get_mut::<AngularVelocity>(fixture.item).unwrap().0 = angular_before;
+        world.write_message(MouseMotion {
             delta: Vec2::X * (-angle / sensitivity),
         });
         fixture.app.update();
         let world = fixture.app.world();
+        assert_eq!(world.resource::<Time<Fixed>>().elapsed(), fixed_before);
         assert!(
             world.get::<HeldBy>(fixture.item).is_none(),
             "The blocked rotation arc must release the item in this frame"
@@ -930,6 +938,14 @@ mod frame_tests {
             Some(&RigidBody::Dynamic)
         );
         assert!(world.get_entity(proxy).is_err());
+        assert_eq!(
+            world.get::<LinearVelocity>(fixture.item).unwrap().0,
+            linear_before
+        );
+        assert_eq!(
+            world.get::<AngularVelocity>(fixture.item).unwrap().0,
+            angular_before
+        );
         let item = world.get::<Transform>(fixture.item).unwrap();
         assert!(
             world

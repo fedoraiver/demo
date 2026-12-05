@@ -1,15 +1,18 @@
 //! 每帧只消费一个菜单语义请求，集中管理草稿、保存与状态切换。
 
-use super::{navigation::MenuContext, sensitivity::SensitivityEditorReadOnly, *};
+use super::{
+    navigation::MenuContext,
+    sensitivity::{self, SensitivityEditorReadOnly},
+    *,
+};
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
-    settings::{GameSettings, SettingsDraft},
+    settings::{DraftValidationError, GameSettings, SettingsDraft, apply_draft},
 };
 use bevy::{
     input_focus::{FocusCause, InputFocus},
     prelude::*,
-    settings::SaveSettingsSync,
 };
 use bevy_enhanced_input::prelude::EnhancedInputSystems;
 
@@ -19,7 +22,7 @@ pub(super) fn register(app: &mut App) {
         PreUpdate,
         handle_requests
             .after(EnhancedInputSystems::Trigger)
-            .after(super::sensitivity::apply_pending_input),
+            .after(sensitivity::apply_pending_input),
     );
 }
 
@@ -175,12 +178,12 @@ fn handle_requests(
         UiAction::FinishSensitivityEdit if menu.page == MenuPage::Settings => {
             if sensitivity_inputs
                 .iter()
-                .any(|editor| editor.text.is_composing() || editor.text.pending_paste.is_some())
+                .any(|editor| !sensitivity::can_commit_text(editor.text))
             {
                 return;
             }
             if !draft.normalize_sensitivity() {
-                menu.status = Some(super::sensitivity::INPUT_ERROR.into());
+                menu.status = Some(sensitivity::INPUT_ERROR.into());
                 return;
             }
             input_focus.clear();
@@ -264,7 +267,7 @@ fn handle_requests(
         UiAction::ApplySettings if menu.page == MenuPage::Settings => {
             if sensitivity_inputs
                 .iter()
-                .any(|editor| editor.text.is_composing() || editor.text.pending_paste.is_some())
+                .any(|editor| !sensitivity::can_commit_text(editor.text))
             {
                 menu.status = Some("Finish the current text input before applying.".into());
                 return;
@@ -275,25 +278,13 @@ fn handle_requests(
             {
                 draft.normalize_sensitivity();
             }
-            match draft.to_settings() {
-                Ok(updated) => {
-                    info!(target: "demo::settings",
-                        max_fps_before = settings.max_fps.get(), max_fps_after = updated.max_fps.get(),
-                        sensitivity_before = settings.camera.mouse_sensitivity, sensitivity_after = updated.camera.mouse_sensitivity,
-                        invert_y_before = settings.camera.invert_y, invert_y_after = updated.camera.invert_y,
-                        master_volume_before = settings.audio.master_volume, master_volume_after = updated.audio.master_volume,
-                        ui_volume_before = settings.audio.ui_volume, ui_volume_after = updated.audio.ui_volume,
-                        reason = "settings_apply", "Game settings applied");
-                    *settings = updated;
-                    commands.queue(SaveSettingsSync::Always);
-                    menu.status = Some("Settings applied.".into());
+            match apply_draft(&draft, settings.reborrow(), &mut commands) {
+                Ok(()) => menu.status = Some("Settings applied.".into()),
+                Err(DraftValidationError::SensitivityText) => {
+                    menu.status = Some(sensitivity::INPUT_ERROR.into());
+                    return;
                 }
                 Err(error) => {
-                    warn!(target: "demo::settings", %error, reason = "invalid_settings_input", "Settings input validation failed");
-                    if draft.sensitivity_multiplier().is_none() {
-                        menu.status = Some(super::sensitivity::INPUT_ERROR.into());
-                        return;
-                    }
                     menu.status = Some(format!("Could not apply settings. {error}"));
                     cue = SoundCue::MenuCancel;
                 }

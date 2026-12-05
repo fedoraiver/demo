@@ -15,8 +15,17 @@ pub(super) struct ManifestAsset {
     pub(super) id: String,
     pub(super) path: String,
     pub(super) category: String,
-    pub(super) event_ids: Vec<String>,
+    event_ids: Vec<String>,
     pub(super) playback: PlaybackPolicy,
+}
+
+impl ManifestAsset {
+    /// 按项目登记顺序返回此素材关联的声音事件，同一事件只返回一次。
+    pub(super) fn cues(&self) -> impl Iterator<Item = SoundCue> + '_ {
+        SoundCue::ALL
+            .into_iter()
+            .filter(|cue| self.event_ids.iter().any(|id| id == cue.id()))
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -56,7 +65,7 @@ impl Manifest {
             let matches: Vec<_> = manifest
                 .assets
                 .iter()
-                .filter(|asset| asset.event_ids.iter().any(|id| id == cue.id()))
+                .filter(|asset| asset.cues().any(|mapped| mapped == cue))
                 .collect();
             if matches.len() != 1
                 || matches[0].playback.looped

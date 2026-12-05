@@ -11,25 +11,27 @@ mod rotation_motion;
 mod rotation_query;
 mod rotation_sweep;
 mod triangle_plane;
+mod turn;
 
 pub(crate) use body::item_body;
 pub(crate) use components::{
-    CarryGrip, HeldAttachment, HeldBy, HeldCollider, HeldCollisionProxy, HeldTarget, HoldingItems,
-    Item, ItemCollider, Pickable,
+    CarryGrip, HeldBy, HeldCollider, HeldCollisionProxy, HeldTarget, HoldingItems, Item,
+    ItemCollider, Pickable,
 };
-pub(crate) use lifecycle::release_item;
-pub(crate) use rotation_query::CarryRotationQuery;
+pub(crate) use turn::HeldItemTurn;
 
 use crate::game_flow::{FixedGameplaySystems, PresentationSystems, gameplay_running};
-use attachment::{align_attachments, begin_attachment, finish_attachments};
+use attachment::{align_attachments, begin_attachment, finish_attachments, held_world_pose};
 use avian3d::{interpolation::TransformEasingSystems, prelude::PhysicsSystems};
 use bevy::prelude::*;
+use components::HeldAttachment;
 use interaction::handle_interaction;
 use lifecycle::{
-    cleanup_orphaned_colliders, prepare_holder_despawn, release_orphaned_items,
+    cleanup_orphaned_colliders, prepare_holder_despawn, release_item, release_orphaned_items,
     restore_empty_holder_mass, resume_interpolation,
 };
 use pose::{sync_held_physics, sync_held_presentation};
+use rotation_query::CarryRotationQuery;
 
 /// 注册交互、持握生命周期及物理与呈现同步；物理插件由调用方显式安装。
 pub(crate) struct ItemInteractionPlugin;
