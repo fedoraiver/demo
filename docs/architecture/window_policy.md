@@ -8,9 +8,7 @@
 
 ## 平台适配
 
-窗口尺寸由平台适配层约束。业务键鼠输入由 Enhanced Input 与 Bevy UI 处理。
-
 - macOS 通过 `NSWindow` 的 `contentAspectRatio` 和工作区边界约束拖拽，保留 Winit 代理并禁用系统全屏和全屏平铺。系统 Zoom 等操作若绕过属性，策略会在 `PreUpdate` 检查已生效的尺寸，仅在越界时校准。
-- Windows 通过 `SetWindowSubclass` 处理 `WM_SIZING / WM_WINDOWPOSCHANGING`，保留 `DefSubclassProc` 链与 Winit 的 DPI 处理。客户区按 `(16k, 9k)` 计算；最大化转换为工作区内的普通窗口。共用几何入口见 [geometry.rs](../../src/window_policy/geometry.rs)。
+- Windows 通过 `SetWindowSubclass` 约束窗口尺寸。处理有效的 `WM_SIZING` 拖拽后直接返回，避免默认宽高步进再次改变比例。`WM_WINDOWPOSCHANGING` 在 `DefSubclassProc` 返回后约束尺寸，DPI 消息继续交给 Winit。客户区按 `(16k, 9k)` 计算，最大化转换为工作区内的普通窗口。共用几何入口见 [geometry.rs](../../src/window_policy/geometry.rs)。
 
 Windows MSVC 的 `GetWindowSubclass` 等静态导入依赖 Common Controls v6 清单；缺少清单时可能以 `0xc0000139`（`STATUS_ENTRYPOINT_NOT_FOUND`）在初始化前退出，此时既没有窗口策略回退，也没有会话日志。清单嵌入与链接检查见 [构建与调试](../development.md#构建与调试)。

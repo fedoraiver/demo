@@ -4,9 +4,9 @@
 
 ## 声音请求与播放
 
-`SoundRequest` 连接声音事件与播放端。当前 UI 发送 `MenuHover / MenuConfirm / MenuCancel`。真实焦点变化产生悬停反馈，集中请求入口只对已接受的语义操作发送确认或返回反馈。音量拖动期间合并采样，在释放且数值改变时汇总确认。
+`SoundRequest` 连接声音事件与播放端。当前 UI 发送 `MenuHover / MenuConfirm / MenuCancel`。真实焦点变化产生悬停反馈，集中请求入口只对已接受的语义操作发送确认或返回反馈。音量拖动期间合并采样，结束且最终数值改变时汇总确认请求。结束条件与丢弃边界见[声音事件](../assets/audio/events.md)。
 
-`GameAudioPlugin` 安装 Seedling，管理音频加载、播放、混音与设备输出。菜单声音使用固定大小的 `UiPool` 采样池。排队和播放中的声音都以实体计入并发限制，播放完成后由 Seedling 销毁。Mix 处理加载错误并同步池总线增益，Playback 消费请求。菜单事件的冷却使用 `Time<Real>`，暂停期间仍能反馈。跨功能顺序见[调度与模拟边界](game_flow.md#调度与模拟边界)。
+`GameAudioPlugin` 安装 Seedling，管理音频加载、播放、混音与设备输出。嵌入的清单无效时停止预加载，并记录 `load_audio_manifest` 错误。菜单声音使用固定大小的 `UiPool` 采样池。排队和播放中的声音都以实体计入并发限制，播放完成后由 Seedling 销毁。Mix 处理加载错误并同步池总线增益，Playback 消费请求。菜单事件的冷却使用 `Time<Real>`，暂停期间仍能反馈。跨功能顺序见[调度与模拟边界](game_flow.md#调度与模拟边界)。
 
 退出时，音频清理系统在 `Last` 的 `OnAppExitSystems` 中读取 `AppExit`，排在窗口退出系统之后、Seedling 的 Pool 之前。声音实体的销毁在采样池运行前生效，停止事件可在本帧的 Queue 和 Flush 阶段送往输出线程。
 

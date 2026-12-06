@@ -18,4 +18,4 @@
 
 ## 待评审标记
 
-PR 中已有可评审的实现并覆盖工单范围时，在 GitHub Development 中关联 Issue 与 PR，并给两边加上 `ready-for-review`。分诊状态继续按上表维护。PR 合入默认分支时，GitHub 会关闭关联 Issue。
+PR 中已有可评审的实现并覆盖工单范围时，在 GitHub Development 中关联 Issue 与 PR，并给两边加上 `ready-for-review`。分诊状态继续按上表维护。启用自动关闭设置时，关联 PR 合入默认分支会关闭 Issue。[GitHub 自动关闭设置](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/managing-auto-closing-issues)

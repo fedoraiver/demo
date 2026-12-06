@@ -8,7 +8,7 @@
 
 ## 碰撞检测与重力
 
-角色与自由箱体使用 `SweptCcd::default().with_filter(CcdFilter::ALL)`。Avian 按单步运动与碰撞体最薄尺寸的比例启用非线性扫掠，默认门槛为半厚度。扫掠覆盖静态、运动学和动态刚体，并考虑旋转。两类刚体还设置 `SpeculativeCcd::default()`，按速度扩张预测邻域，使相向高速动态物体互为碰撞候选。
+角色与自由箱体使用 `SweptCcd::default().with_filter(CcdFilter::ALL)`。Avian 按单步运动启用非线性扫掠，默认门槛为所附碰撞体的最小 `ccd_thickness` 的一半。扫掠覆盖静态、运动学和动态刚体，并考虑旋转。两类刚体还设置 `SpeculativeCcd::default()`，按速度扩张预测邻域，使相向高速动态物体互为碰撞候选。
 
 角色或箱体的形状、旋转约束及运动速度变化后须重评门槛，并保留不同水平 yaw 的高速薄墙及无 CCD 穿透对照。 [高速碰撞回归](../testing/physics.md#高速碰撞回归) · [物理交互验收](../testing/app-acceptance.md#物理交互)
 

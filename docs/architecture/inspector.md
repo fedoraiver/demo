@@ -4,7 +4,7 @@
 
 `demo-inspector` 在自己的入口装配窗口、玩法插件和检查器。[启动命令](../../README.md#运行) · [应用装配](game_flow.md#应用装配)
 
-`InspectorPlugin` 在默认插件后安装，内部先注册 `EguiPlugin`，再注册受 `gameplay_running` 门控的 `WorldInspectorPlugin`。检查器复用主窗口和当前相机，在 `EguiPrimaryContextPass` 直接反射 ECS 世界，不维护数据镜像。该 pass 由 `PostUpdate` 内的 Egui 驱动，可在一帧中运行多轮，不是 `PostUpdate` 之后另一个逐帧主 Schedule。
+`InspectorPlugin` 在默认插件后安装，内部先注册 `EguiPlugin`，再注册受 `gameplay_running` 门控的 `WorldInspectorPlugin`。检查器复用主窗口，默认 UI 相机重建时由 Observer 为新相机添加 `PrimaryEguiContext`。检查器在 `EguiPrimaryContextPass` 直接反射 ECS 世界。该 pass 由 `PostUpdate` 内的 Egui 驱动，可在一帧中运行多轮。
 
 插件的 Startup 记录表示已注册，不代表主菜单显示面板。检查器仅在游戏运行时显示，主菜单与暂停时隐藏。
 

@@ -49,7 +49,7 @@ flowchart TD
     Fixed -. FixedUpdate 内 .-> Gameplay["FixedGameplay：Facing → Motion → Interaction → Target → Attachment"]
 ```
 
-`PreUpdate` 的动作 Observer 更新意图和观察角度，命令在阶段结束时应用；状态转换后进入固定循环。`FixedGameplaySystems` 的依赖顺序分别覆盖朝向、运动、交互、持物目标与挂接；重力同步只约束在 Motion 前。物理求解位于 `FixedPostUpdate`，物理回写后的持物真实同步与“接地 → 速度日志”是独立分支。`FixedLast` 记录插值端点。
+`PreUpdate` 的 `EnhancedInputSystems::Trigger` 排队动作事件，延迟命令触发 Observer 更新意图和观察角度，UI 在同一调度中于 Trigger 之后处理请求。随后状态转换，再进入固定循环。`FixedGameplaySystems` 的依赖顺序分别覆盖朝向、运动、交互、持物目标与挂接；重力同步只约束在 Motion 前。物理求解位于 `FixedPostUpdate`，物理回写后的持物真实同步与“接地 → 速度日志”是独立分支。`FixedLast` 记录插值端点。
 
 固定循环后，`PresentationSystems` 在 `TransformEasingSystems::Ease` 之后、`UpdateEasingTick` 之前同步朝向、持物物理和显示姿态、镜头与可见性，随后 `PostUpdate` 传播变换。即使本帧没有固定步，受视角驱动的角色和持物姿态也须在镜头更新前同步。运动积分和拿放请求只在固定步中处理，先同步最新朝向。
 

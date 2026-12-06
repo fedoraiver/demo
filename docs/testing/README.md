@@ -67,7 +67,7 @@ python -B scripts/acceptance/session_log.py
 
 脚本串行运行，各自启动并关闭子进程。默认程序是 `target/debug/demo-acceptance.exe`（Windows）或 `target/debug/demo-acceptance`，可用 `--exe <path>` 指定。可用 `--port <number>` 指定本次子进程与驱动使用的 BRP 端口。条件等待上限默认 60 秒，由 `--timeout <seconds>` 调整。各类别报告、进程输出和 PNG 直接写入 `--output <directory>`，默认 `tmp/automation`。
 
-更新验收工具时，运行 `cargo update -p bevy-acceptance-test` 刷新锁文件，再运行 `python -m pip install --force-reinstall -r scripts/acceptance/requirements.txt` 更新同一分支的 Python 驱动。用本节脚本验证两部分能配合运行。
+更新验收工具时，先运行 `cargo update -p bevy-acceptance-test` 刷新锁文件，再运行 `python -m pip install --force-reinstall -r scripts/acceptance/requirements.txt` 更新 Python 驱动。运行本节脚本验证本次解析的两个版本能配合运行。[依赖版本来源](../architecture/acceptance.md)
 
 ### 共用设置与恢复
 
@@ -83,15 +83,16 @@ python -B scripts/acceptance/session_log.py
 
 ### 输入、截图与收尾
 
-脚本注入 Bevy 原生键鼠消息并观察业务结果。截图从离屏渲染目标的像素事件生成，匹配请求实体后校验格式和尺寸并编码 PNG。通用接口和数据路径见[验收接入](../architecture/acceptance.md)。
+脚本注入 Bevy 原生键鼠消息，通过业务状态断言结果，并在相关子项保存离屏截图作为证据。通用接口和数据路径见[验收接入](../architecture/acceptance.md)。
 
-正常收尾释放脚本持有的按键和鼠标按钮，再向逻辑主窗口发送关闭消息并等待退出。出现失败或中断时保留报告和已取得的证据，并在逻辑主窗口已确认时尝试正常关闭。需要终止仍在运行的子进程时，在会话记录中标记 `forced_termination`。正式日志路径从本次会话信息关联。[共用设置与恢复](#共用设置与恢复)
+正常收尾释放脚本持有的按键和鼠标按钮，再向逻辑主窗口发送关闭消息并等待退出。进入验收套件后，失败或中断时保留报告和已取得的证据，并在逻辑主窗口已确认时尝试正常关闭。需要终止仍在运行的子进程时，在会话记录中标记 `forced_termination`。正式日志路径从本次会话信息关联。[报告范围](app-acceptance.md#判定与证据) · [共用设置与恢复](#共用设置与恢复)
 
 以下项目回归覆盖 BRP 读取业务资源与组件、待应用水平转角的读写，以及 Python 驱动的请求、证据处理、配置恢复和验收编号映射。原生消息输入、截图传输与 PNG 编码在 `bevy-acceptance-test` 自身的测试套件中覆盖。 [依赖锁定版本](../../Cargo.lock)
 
 ```powershell
 cargo test --locked -p demo-acceptance --bin demo-acceptance remote_contract
 cargo test --locked -p demo-acceptance --bin demo-acceptance brp_reads_and_writes_pending_yaw_before_facing_consumes_it
+New-Item -ItemType Directory -Path tmp -Force | Out-Null
 python -B -m unittest discover -s scripts -p 'test_acceptance*.py'
 ```
 

@@ -4,7 +4,12 @@
 
 ## 无窗口集成验证
 
-运行 `cargo test --locked -p demo-inspector --bin demo-inspector first_person::tests::pose_tests::capture_tests`，检查模式切换、Egui 输入转发、输入上下文与组件状态。[输入回归](../../src/first_person/tests.rs)
+在仓库根运行以下检查。[输入回归](../../src/first_person/tests.rs)覆盖模式切换、Egui 输入转发、输入上下文与组件状态。[检查器插件回归](../../src/inspector/tests.rs)确认相机重建后仍有主 Egui 上下文。
+
+```powershell
+cargo test --locked -p demo-inspector --bin demo-inspector first_person::tests::pose_tests::capture_tests
+cargo test --locked -p demo-inspector --bin demo-inspector inspector::tests
+```
 
 ## 世界检查器验收
 
