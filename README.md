@@ -22,6 +22,7 @@ cargo run --locked
 - [游戏设计](docs/game-design.md)：玩法探索与确认状态。
 - [开发规范](docs/development.md)：工程约定、构建与调试方法。
 - [Bevy App 与项目模块](docs/architecture/README.md)：通用 App 机制、默认生命周期与项目模块入口。
+- [架构决策记录](docs/adr/README.md)说明重要架构选择的理由和取舍。
 - [在线 ECS 架构图](https://fedoraiver.github.io/demo/)
 - [测试指南](docs/testing/README.md)：测试框架、四个测试层级、模块验证与实机验收入口。
 - [应用自动化验收](docs/testing/app-acceptance.md)：分类脚本、客观验收条件与覆盖范围。

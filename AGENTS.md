@@ -42,8 +42,8 @@ assets/                Runtime resources
 - All new or modified game logic must follow ECS and use this project's Bevy implementation. Keep entity identity, component data, shared resources, and system behavior in their respective roles.
 - Prefer BSN-style declarative code when assembling scenes, UI, and other entity hierarchies, clearly expressing component composition and child entity structure. Keep runtime behavior in ECS systems or Observers. See the [Scene and UI Assembly Standards](docs/development.md#场景与-ui-装配规范) for the full rules.
 - Keep all temporary repository files under the root `tmp/` directory and do not commit them. See the [Temporary File Rules](docs/development.md#临时文件管理) for details.
-- Record development plans, decisions, progress, and validation conclusions on the linked Issue. For work without a linked Issue, maintain an [Agent Note](docs/notes/README.md) through delivery.
-- Use Conventional Commits for commit titles, with the title language determined by explicit user instructions or repository convention. Write commit bodies in Chinese and describe only changes, reasons, and necessary impact. Report verification and outstanding acceptance work in the development record and link to detailed evidence as needed. Preserve fixed footer markers verbatim and write their accompanying natural-language descriptions in Chinese.
+- Follow the [Issue tracking conventions](docs/issue-tracker.md#开发记录) to decide whether a task needs a GitHub Issue. Reuse its existing Issue when applicable.
+- Use Conventional Commits for commit titles, with the title language determined by explicit user instructions or repository convention. Write commit bodies in Chinese and describe only changes, reasons, and necessary impact. Preserve fixed footer markers verbatim and write their accompanying natural-language descriptions in Chinese.
 - After changing Rust code, run `cargo fmt --all -- --check` and `cargo check --locked`. Add or run targeted headless tests for behavior changes. See the [Testing Guide](docs/testing/README.md) for the full self-review and validation workflow.
 - If a general engineering convention must be departed from, explain the specific reason and impact in code comments or delivery notes, and keep the exception narrowly scoped.
 
@@ -57,4 +57,4 @@ Automate acceptance checks wherever inputs can be driven and results observed. F
 
 Before finishing, follow the [Testing Guide](docs/testing/README.md) checklist to review ECS design, comments, system access and ordering, deferred commands, registration and lifecycle, and file logging. For ordinary documentation-only changes, checking content and links is sufficient.
 
-Delivery notes must describe the specific changes, validation actually completed, and any unverified items. For gameplay behavior, report the scenarios exercised, expected results, observations, artifacts, and log locations. Keep reusable guidance in long-term documentation.
+Delivery notes must describe the specific changes, validation actually completed, and any unverified items. Link supporting evidence as needed. For gameplay behavior, report the scenarios exercised, expected results, observations, artifacts, and log locations. Keep reusable guidance in long-term documentation.

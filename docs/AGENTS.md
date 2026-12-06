@@ -1,6 +1,6 @@
 # AGENTS.md — The documentation standard
 
-This file defines structure, ownership, writing, and validation rules for human-facing documentation. Agent Notes and postmortems are outside its scope and follow their own READMEs. Repository-wide execution rules remain in the root [AGENTS.md](../AGENTS.md).
+This file defines structure, ownership, writing, and validation rules for human-facing guides and references. Individual decision records follow the documentation standard in the [ADR README](adr/README.md). The [postmortem README](postmortem/README.md) defines the full documentation standard for postmortems. Repository-wide execution rules remain in the root [AGENTS.md](../AGENTS.md).
 
 ## Document structure
 
@@ -12,7 +12,7 @@ Before writing, choose the reader, subject, document home, and required detail. 
 
 ## The tier taxonomy: one home per fact
 
-Each fact has one complete home. Elsewhere, summarize briefly and link there. The Agent Notes and postmortem rows identify ownership only; this file does not govern their structure or writing.
+Each fact has one complete home. Elsewhere, summarize briefly and link there.
 
 | Tier | Job | Does NOT belong there |
 | --- | --- | --- |
@@ -25,15 +25,15 @@ Each fact has one complete home. Elsewhere, summarize briefly and link there. Th
 | [architecture/README.md](architecture/README.md) | Generic Bevy App concepts, default lifecycle, and the project module index | Project-specific startup, states, clocks, scheduling, or module implementation details outside the module index |
 | [architecture/game_flow.md](architecture/game_flow.md) | Project application states, clocks, session lifecycle, and cross-feature scheduling contracts | Duplicated generic Bevy explanations or other modules' internal behavior |
 | [architecture/](architecture/) | Module-owned ECS responsibilities, relationships, internal scheduling, lifecycle, and failure boundaries | Duplicated shared contracts, asset authoring guides, or decision history |
+| [adr/](adr/README.md) | Qualifying architecture proposals and decisions, their rationale, trade-offs, and lifecycle history | Task progress, review discussions, or current runtime specifications |
 | [testing/README.md](testing/README.md) | Test frameworks, unit/integration/system/acceptance levels, shared validation boundaries, and module entry points | Detailed module checklists or individual execution results |
 | [testing/](testing/) | Module-specific test scenarios, commands, expected results, and user-performed acceptance | Duplicated framework rules |
 | [testing/app-acceptance.md](testing/app-acceptance.md) | Objective application acceptance conditions, scripted evidence, coverage, and explicit implementation status | Run results, subjective approval, or duplicated test internals |
 | [assets/](assets/README.md) | Asset authoring, import and validation guides, event mappings, and source records | Runtime module architecture or duplicated machine-readable manifests and license evidence |
 | [domain.md](domain.md), [issue-tracker.md](issue-tracker.md), and [triage-labels.md](triage-labels.md) | Issue-tracker, label, and domain-reading conventions | Task progress or a second copy of domain architecture |
-| [Agent Notes](notes/README.md) | Development plans, progress, decisions, and verification boundaries for work without a linked Issue | Raw command logs or duplicated current runtime references |
 | [postmortem/](postmortem/README.md) | Incident evidence, failure mechanisms, missed safeguards, and prevention | Feature proposals or the current runtime specification |
 | Skills (`.agents/skills/`) | Reusable workflows and specialized execution guidance | Product contracts or duplicated architecture |
-| Issues and PRs | Issues hold the development record for linked work. PRs hold change reviews and merge evidence. | The only copy of reusable guidance or current project rules |
+| Issues and PRs | Issues hold work records for tasks that need tracking. PRs hold change reviews and merge evidence. | The only copy of reusable guidance or current project rules |
 
 The architecture overview introduces generic Bevy App mechanisms and indexes project modules. Game Flow owns project states, clocks, and cross-feature scheduling contracts; other module references own their local invariants and implementation constraints. Asset documentation lives under `docs/assets/`, while runtime resources, machine-readable metadata, and bundled license evidence remain under `assets/`.
 
@@ -53,6 +53,5 @@ The architecture overview introduces generic Bevy App mechanisms and indexes pro
 
 - Adding or changing a feature or constraint does not by itself require a documentation change. Add documentation only for information future development needs that cannot be directly and reliably inferred from the repository. Update existing documentation when a change makes it inaccurate, and check commands, parameters, paths, and examples against current source and configuration.
 - When moving or deleting content, repair incoming links and remove duplicated or orphaned explanations.
-- Record validation conclusions and link evidence using the [development record rules](notes/README.md).
 - Maintain inline Mermaid diagrams with the accompanying prose and check them against source and Mermaid syntax.
 - For ordinary documentation changes, check facts, ownership, links, anchors, and formatting. Follow the [Testing Guide](testing/README.md) when additional validation is required.
