@@ -4,9 +4,10 @@ mod config;
 mod draft;
 mod prototype;
 
-use std::time::Duration;
-
-use bevy::{prelude::*, settings::SettingsPlugin};
+use bevy::{
+    prelude::*,
+    settings::{SaveSettingsSync, SettingsPlugin},
+};
 use bevy_framepace::{FramepaceSettings, Limiter};
 use config::{FpsLimit, SETTINGS_APP_NAME};
 
@@ -17,6 +18,10 @@ pub use config::{
 };
 #[cfg(test)]
 pub(crate) use config::{DEFAULT_MOUSE_SENSITIVITY, MAX_MOUSE_SENSITIVITY, MIN_MOUSE_SENSITIVITY};
+pub(crate) use draft::{
+    DraftValidationError, adjust_draft, normalize_draft_sensitivity,
+    set_draft_sensitivity_multiplier, set_draft_sensitivity_text, set_draft_volume,
+};
 pub use draft::{SettingKey, SettingsDraft};
 pub use prototype::PrototypeConfig;
 
@@ -37,6 +42,29 @@ impl Plugin for GameSettingsPlugin {
             "Game settings initialized");
         register_frame_pacing(app);
     }
+}
+
+/// 草稿校验通过后立即更新运行设置，并排队保存。
+/// `Ok(())` 表示运行设置已更新。Bevy 在命令应用时同步写盘，并通过日志报告写入失败。
+pub(crate) fn apply_draft(
+    draft: &SettingsDraft,
+    mut settings: Mut<GameSettings>,
+    commands: &mut Commands,
+) -> Result<(), DraftValidationError> {
+    let updated = draft.to_settings().inspect_err(|error| {
+        warn!(target: "demo::settings", %error, reason = "invalid_settings_input", "Settings input validation failed");
+    })?;
+
+    info!(target: "demo::settings",
+        max_fps_before = settings.max_fps.get(), max_fps_after = updated.max_fps.get(),
+        sensitivity_before = settings.camera.mouse_sensitivity, sensitivity_after = updated.camera.mouse_sensitivity,
+        invert_y_before = settings.camera.invert_y, invert_y_after = updated.camera.invert_y,
+        master_volume_before = settings.audio.master_volume, master_volume_after = updated.audio.master_volume,
+        ui_volume_before = settings.audio.ui_volume, ui_volume_after = updated.audio.ui_volume,
+        reason = "settings_apply", "Game settings applied");
+    *settings = updated;
+    commands.queue(SaveSettingsSync::Always);
+    Ok(())
 }
 
 fn register_frame_pacing(app: &mut App) {
@@ -63,18 +91,17 @@ fn apply_frame_rate_limit(
     mut framepace: ResMut<FramepaceSettings>,
     mut applied_max_fps: Local<Option<FpsLimit>>,
 ) {
-    if *applied_max_fps == Some(settings.max_fps) {
+    let max_fps = settings.max_fps;
+    // 只跟踪已同步的帧率上限，其他设置的变化无需重写限帧配置。
+    if *applied_max_fps == Some(max_fps) {
         return;
     }
 
-    let max_fps = settings.max_fps.get();
-    // 向上取整到纳秒，使所有合法 FPS 都有正帧间隔。
-    let interval = Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(max_fps)));
-    framepace.limiter = Limiter::Manual(interval);
+    framepace.limiter = Limiter::Manual(max_fps.minimum_frame_interval());
     info!(
         target: "demo::settings",
         max_fps_before = ?applied_max_fps.map(FpsLimit::get),
-        max_fps_after = max_fps,
+        max_fps_after = max_fps.get(),
         reason = if applied_max_fps.is_some() {
             "settings_changed"
         } else {
@@ -82,7 +109,7 @@ fn apply_frame_rate_limit(
         },
         "Frame rate limit applied"
     );
-    *applied_max_fps = Some(settings.max_fps);
+    *applied_max_fps = Some(max_fps);
 }
 
 #[cfg(test)]

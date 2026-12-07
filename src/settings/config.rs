@@ -1,6 +1,6 @@
 //! 原生设置组和数值范围转换。
 
-use std::{convert::Infallible, num::NonZeroU32};
+use std::{convert::Infallible, num::NonZeroU32, time::Duration};
 
 use bevy::{
     prelude::*,
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 const DEFAULT_FPS_LIMIT: u32 = 60;
 
 /// 配置支持的最低渲染帧率上限。
-const MIN_FPS_LIMIT: u32 = 60;
+pub(super) const MIN_FPS_LIMIT: u32 = 60;
 
 /// 界面灵敏度每单位对应的弧度／像素。
 pub const MOUSE_SENSITIVITY_PER_UNIT: f32 = 0.00075;
@@ -70,6 +70,12 @@ impl FpsLimit {
     pub fn get(self) -> u32 {
         self.value.get()
     }
+
+    /// 返回最短渲染帧间隔，向上取整到整纳秒，保证合法帧率对应正间隔。
+    pub(super) fn minimum_frame_interval(self) -> Duration {
+        const NANOS_PER_SECOND: u64 = 1_000_000_000;
+        Duration::from_nanos(NANOS_PER_SECOND.div_ceil(u64::from(self.get())))
+    }
 }
 
 impl Default for FpsLimit {
@@ -121,6 +127,13 @@ pub struct AudioSettings {
     pub ui_volume: u8,
 }
 
+impl AudioSettings {
+    /// 校验草稿中的两个音量字段，沿用持久化字段的范围。
+    pub(super) fn is_valid(&self) -> bool {
+        is_valid_volume(self.master_volume) && is_valid_volume(self.ui_volume)
+    }
+}
+
 impl Default for AudioSettings {
     fn default() -> Self {
         Self {
@@ -153,12 +166,16 @@ fn volume_or_default(setting: &str, value: Option<i64>) -> u8 {
     };
     u8::try_from(value)
         .ok()
-        .filter(|&value| value <= MAX_AUDIO_VOLUME)
+        .filter(|&value| is_valid_volume(value))
         .unwrap_or_else(|| {
             warn!(target: "demo::settings", setting, value,
                 default = MAX_AUDIO_VOLUME, "Invalid setting value; using default");
             MAX_AUDIO_VOLUME
         })
+}
+
+fn is_valid_volume(value: u8) -> bool {
+    value <= MAX_AUDIO_VOLUME
 }
 
 /// 自由视角配置，省略节或字段时使用默认值。
