@@ -4,11 +4,13 @@ use super::{theme::*, *};
 use bevy::{
     camera::visibility::VisibilitySystems,
     ecs::{
-        lifecycle::HookContext, query::QueryData, relationship::Relationship, world::DeferredWorld,
+        lifecycle::HookContext, observer::IntoEntityObserver, query::QueryData,
+        relationship::Relationship, template::template, world::DeferredWorld,
     },
     input::mouse::MouseScrollUnit,
     picking::{Pickable, hover::Hovered},
     prelude::*,
+    scene::{EmptySceneEffect, SceneFunction},
     ui_widgets::{ControlOrientation, Scrollbar, ScrollbarDragState, ScrollbarThumb},
 };
 
@@ -109,6 +111,25 @@ pub(super) fn register(app: &mut App) {
         );
 }
 
+/// 随 BSN 创建具名实体 Observer，保持原生 `on` 的注册时机及目标销毁后的清理。
+fn named_observer<M: 'static>(
+    name: &'static str,
+    observer: impl IntoEntityObserver<M> + Clone + Sync,
+) -> impl Scene {
+    SceneFunction(move |_, scene| {
+        scene.push_template(template(move |context| {
+            let target = context.entity.id();
+            context.entity.world_scope(|world| {
+                world.spawn((
+                    Name::new(name),
+                    observer.clone().into_observer_for_entity(target),
+                ));
+            });
+            Ok(EmptySceneEffect)
+        }));
+    })
+}
+
 /// 纸色面板内的内容与轨道共用剩余高度，外层负责固定分类和操作行。
 /// 保留窄 gutter，显隐不改变正文宽度或触发溢出振荡；内边距由纸色面板提供。
 pub(super) fn settings_scroll_frame<Content: Scene>(
@@ -158,8 +179,8 @@ fn settings_scrollbar(theme: &UiTheme) -> impl Scene + use<> {
         Visibility::Hidden
         Pickable::IGNORE
         // Enhanced Input 负责菜单语义，控件的命中坐标、拖拽和轨道分页复用 Bevy 指针事件。
-        on(scrollbar_pointer_source)
-        on(scroll_over_settings_scrollbar)
+        @named_observer("Settings scrollbar track press observer", scrollbar_pointer_source)
+        @named_observer("Settings scrollbar wheel observer", scroll_over_settings_scrollbar)
         Children [
             Name("Settings scrollbar thumb")
             SettingsScrollbarThumb
@@ -172,7 +193,7 @@ fn settings_scrollbar(theme: &UiTheme) -> impl Scene + use<> {
             Pickable::IGNORE
             BackgroundColor(CREAM)
             BorderColor::all(INK)
-            on(scrollbar_pointer_source)
+            @named_observer("Settings scrollbar thumb press observer", scrollbar_pointer_source)
         ]
     }
 }
@@ -301,7 +322,7 @@ fn scrollbar_pointer_source(_: On<PointerPress>, mut source: ResMut<MenuInputSou
 
 /// 滚轮落在右侧轨道或滑块时仍控制其目标区域，不另行消费底层 MouseWheel。
 fn scroll_over_settings_scrollbar(
-    mut event: On<PointerScroll>,
+    event: On<PointerScroll>,
     state: Option<Res<MenuState>>,
     tracks: Query<&Scrolls, With<SettingsScrollbar>>,
     mut areas: Query<ScrollViewport, With<MenuScroll>>,
@@ -315,9 +336,7 @@ fn scroll_over_settings_scrollbar(
     let Ok(mut area) = areas.get_mut(scrolls.get()) else {
         return;
     };
-    area.position.y = (area.position.y - wheel_delta(event.unit, event.y))
-        .clamp(0.0, vertical_scroll_range(area.node));
-    event.propagate(false);
+    consume_settings_wheel(event, &mut area.position, area.node);
 }
 
 /// 根据实际内容和轨道占用计算逻辑纵向滚动范围。
@@ -326,11 +345,18 @@ pub(super) fn vertical_scroll_range(node: &ComputedNode) -> f32 {
         * node.inverse_scale_factor()
 }
 
-fn wheel_delta(unit: MouseScrollUnit, y: f32) -> f32 {
-    match unit {
-        MouseScrollUnit::Line => y * WHEEL_LINE_SCROLL_PX,
-        MouseScrollUnit::Pixel => y,
-    }
+/// 有效设置滚动区消费滚轮事件，即使已经滚到边界。
+fn consume_settings_wheel(
+    mut event: On<PointerScroll>,
+    position: &mut ScrollPosition,
+    node: &ComputedNode,
+) {
+    let delta = match event.unit {
+        MouseScrollUnit::Line => event.y * WHEEL_LINE_SCROLL_PX,
+        MouseScrollUnit::Pixel => event.y,
+    };
+    position.y = (position.y - delta).clamp(0.0, vertical_scroll_range(node));
+    event.propagate(false);
 }
 
 /// 鼠标滚轮使用 Bevy UI 的指针事件；不另行读取底层滚轮，避免重复滚动。
@@ -350,12 +376,12 @@ pub(super) fn scroll_area(theme: &UiTheme) -> impl Scene + use<> {
             padding: px(theme.size(5.0)),
         }
         ScrollPosition(Vec2::ZERO)
-        on(scroll_menu)
+        @named_observer("Settings viewport wheel observer", scroll_menu)
     }
 }
 
 fn scroll_menu(
-    mut event: On<PointerScroll>,
+    event: On<PointerScroll>,
     state: Option<Res<MenuState>>,
     mut areas: Query<ScrollViewport, With<MenuScroll>>,
 ) {
@@ -365,9 +391,7 @@ fn scroll_menu(
     let Ok(mut area) = areas.get_mut(event.entity) else {
         return;
     };
-    area.position.y = (area.position.y - wheel_delta(event.unit, event.y))
-        .clamp(0.0, vertical_scroll_range(area.node));
-    event.propagate(false);
+    consume_settings_wheel(event, &mut area.position, area.node);
 }
 
 /// 短窗口中键盘仍能访问所有按钮；新页面先等布局完成，再滚到焦点所在区域。
@@ -387,9 +411,7 @@ pub(super) fn scroll_focused_button(
     if *previous == Some(entity) || button_node.size().y == 0.0 {
         return;
     }
-    let mut ancestor = entity;
-    while let Ok(parent) = parents.get(ancestor) {
-        ancestor = parent.parent();
+    for ancestor in parents.iter_ancestors(entity) {
         let Ok((node, transform, mut scroll)) = scrolls.get_mut(ancestor) else {
             continue;
         };

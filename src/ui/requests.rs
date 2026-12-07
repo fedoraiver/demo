@@ -1,6 +1,10 @@
 //! 每帧只消费一个菜单语义请求，集中管理草稿、保存与状态切换。
 
-use super::{navigation::MenuContext, sensitivity::SensitivityEditorReadOnly, *};
+use super::{
+    navigation::MenuContext,
+    sensitivity::{self, SensitivityEditorReadOnly},
+    *,
+};
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
@@ -21,7 +25,7 @@ pub(super) fn register(app: &mut App) {
         PreUpdate,
         handle_requests
             .after(EnhancedInputSystems::Trigger)
-            .after(super::sensitivity::apply_pending_input),
+            .after(sensitivity::apply_pending_input),
     );
 }
 
@@ -32,9 +36,64 @@ fn open_page(menu: &mut MenuState, focus: &mut MenuFocus, page: MenuPage) {
     focus.index = 0;
 }
 
+/// 滑条采样和同帧的释放共用一次草稿更新与反馈。
+struct SelectedRequest {
+    action: UiAction,
+    finish_after_sample: bool,
+}
+
+fn select_request(mut actions: impl Iterator<Item = UiAction>) -> Option<SelectedRequest> {
+    use UiAction::*;
+
+    let mut action = actions.next()?;
+    let mut finish_after_sample = false;
+    if matches!(
+        action,
+        SetVolume(..) | FinishVolumeEdit | SetSensitivity(_) | FinishSensitivitySlider
+    ) {
+        // 保留同一滑条的最后采样和释放。后续语义动作优先，以便 Esc 及时返回。
+        for next in actions {
+            match (action, next) {
+                (SetVolume(key, _), SetVolume(next_key, _)) if key == next_key => action = next,
+                (SetSensitivity(_), SetSensitivity(_)) => action = next,
+                (SetVolume(..), FinishVolumeEdit)
+                | (SetSensitivity(_), FinishSensitivitySlider) => {
+                    finish_after_sample = true;
+                }
+                // 滑条上的 Enter 只产生零步调整，应保留正在编辑的初值。
+                (
+                    _,
+                    SetVolume(..)
+                    | FinishVolumeEdit
+                    | SetSensitivity(_)
+                    | FinishSensitivitySlider
+                    | Adjust(_, 0),
+                ) => {}
+                (_, action) => {
+                    return Some(SelectedRequest {
+                        action,
+                        finish_after_sample: false,
+                    });
+                }
+            }
+        }
+    }
+    Some(SelectedRequest {
+        action,
+        finish_after_sample,
+    })
+}
+
+/// 保存各滑条手势的初值，释放时只有草稿相对初值有变化才反馈。
+#[derive(Default)]
+struct SliderEdits {
+    volume: Option<(SettingKey, u8)>,
+    sensitivity_text: Option<String>,
+}
+
 /// 每帧只消费一项语义请求，避免鼠标与确认键同时激活，或旧页面动作穿过页面切换。
 fn handle_requests(
-    mut requests: MessageReader<UiRequest>,
+    mut requests: PopulatedMessageReader<UiRequest>,
     mut menu: ResMut<MenuState>,
     mut focus: ResMut<MenuFocus>,
     mut draft: ResMut<SettingsDraft>,
@@ -44,52 +103,17 @@ fn handle_requests(
     mut exits: MessageWriter<AppExit>,
     controllers: Query<Entity, With<MenuContext>>,
     mut sounds: MessageWriter<SoundRequest>,
-    mut volume_edit: Local<Option<(SettingKey, u8)>>,
+    mut slider_edits: Local<SliderEdits>,
     mut input_focus: ResMut<InputFocus>,
     sensitivity_inputs: Query<SensitivityEditorReadOnly>,
-    mut sensitivity_slider_edit: Local<Option<String>>,
 ) {
-    let mut actions = requests.read().map(|request| request.action);
-    let action = actions.next();
-    // 同一拖动帧可同时包含最后坐标与释放；键盘操作优先于上一帧排队的拖动，避免吞掉 Esc。
-    let mut finished_volume = false;
-    let mut finished_sensitivity = false;
-    let action = action.map(|action| match action {
-        UiAction::SetVolume(..)
-        | UiAction::FinishVolumeEdit
-        | UiAction::SetSensitivity(_)
-        | UiAction::FinishSensitivitySlider => {
-            let mut selected = action;
-            for next in actions {
-                match next {
-                    UiAction::SetVolume(next_key, next_value) => {
-                        if let UiAction::SetVolume(key, _) = selected
-                            && next_key == key
-                        {
-                            selected = UiAction::SetVolume(key, next_value);
-                        }
-                    }
-                    UiAction::FinishVolumeEdit => finished_volume = true,
-                    UiAction::SetSensitivity(value) => {
-                        if matches!(selected, UiAction::SetSensitivity(_)) {
-                            selected = UiAction::SetSensitivity(value);
-                        }
-                    }
-                    UiAction::FinishSensitivitySlider => finished_sensitivity = true,
-                    // 滑条上的 Enter 只是无效 Adjust，不应打断正在编辑的初值。
-                    UiAction::Adjust(_, 0) => {}
-                    action => {
-                        selected = action;
-                        break;
-                    }
-                }
-            }
-            selected
-        }
-        action => action,
-    });
+    let selected = select_request(requests.read().map(|request| request.action));
     requests.clear();
-    let Some(action) = action else {
+    let Some(SelectedRequest {
+        action,
+        finish_after_sample,
+    }) = selected
+    else {
         return;
     };
     let before = menu.page;
@@ -137,9 +161,7 @@ fn handle_requests(
                 return;
             }
             if menu.tab == SettingsTab::Controls
-                && sensitivity_inputs.iter().any(|editor| {
-                    editor.input.was_focused || input_focus.get() == Some(editor.entity)
-                })
+                && sensitivity::has_editor_focus(&sensitivity_inputs, input_focus.get())
             {
                 normalize_draft_sensitivity(&mut draft);
             }
@@ -177,30 +199,34 @@ fn handle_requests(
         UiAction::FinishSensitivityEdit if menu.page == MenuPage::Settings => {
             if sensitivity_inputs
                 .iter()
-                .any(|editor| editor.text.is_composing() || editor.text.pending_paste.is_some())
+                .any(|editor| !sensitivity::can_commit_text(editor.text))
             {
                 return;
             }
             if !normalize_draft_sensitivity(&mut draft) {
-                menu.status = Some(super::sensitivity::INPUT_ERROR.into());
+                menu.status = Some(sensitivity::INPUT_ERROR.into());
                 return;
             }
             input_focus.clear();
         }
-        UiAction::SetSensitivity(step)
+        UiAction::SetSensitivity(_) | UiAction::FinishSensitivitySlider
             if menu.page == MenuPage::Settings && menu.tab == SettingsTab::Controls =>
         {
-            sensitivity_slider_edit.get_or_insert_with(|| draft.mouse_sensitivity_text.clone());
-            if set_draft_sensitivity_multiplier(
-                &mut draft,
-                f32::from(step) / f32::from(crate::settings::MOUSE_SENSITIVITY_STEPS_PER_UNIT),
-            ) {
-                menu.status = None;
+            if let UiAction::SetSensitivity(step) = action {
+                slider_edits
+                    .sensitivity_text
+                    .get_or_insert_with(|| draft.mouse_sensitivity_text.clone());
+                if set_draft_sensitivity_multiplier(
+                    &mut draft,
+                    f32::from(step) / f32::from(crate::settings::MOUSE_SENSITIVITY_STEPS_PER_UNIT),
+                ) {
+                    menu.status = None;
+                }
+                if !finish_after_sample {
+                    return;
+                }
             }
-            if !finished_sensitivity {
-                return;
-            }
-            let Some(initial) = sensitivity_slider_edit.take() else {
+            let Some(initial) = slider_edits.sensitivity_text.take() else {
                 return;
             };
             if initial == draft.mouse_sensitivity_text {
@@ -208,49 +234,27 @@ fn handle_requests(
             }
             info!(target: "demo::settings", multiplier = draft.sensitivity_multiplier(), reason = "sensitivity_drag_finished", "Mouse sensitivity draft changed");
         }
-        UiAction::FinishSensitivitySlider
-            if menu.page == MenuPage::Settings && menu.tab == SettingsTab::Controls =>
-        {
-            let Some(initial) = sensitivity_slider_edit.take() else {
-                return;
-            };
-            if initial == draft.mouse_sensitivity_text {
-                return;
-            }
-            info!(target: "demo::settings", multiplier = draft.sensitivity_multiplier(), reason = "sensitivity_drag_finished", "Mouse sensitivity draft changed");
-        }
-        UiAction::SetVolume(key, value)
+        UiAction::SetVolume(..) | UiAction::FinishVolumeEdit
             if menu.page == MenuPage::Settings && menu.tab == SettingsTab::Audio =>
         {
-            let Some(previous) = draft.volume(key) else {
-                return;
-            };
-            if volume_edit
-                .as_ref()
-                .is_none_or(|(editing, _)| *editing != key)
-            {
-                *volume_edit = Some((key, previous));
+            if let UiAction::SetVolume(key, value) = action {
+                let Some(previous) = draft.volume(key) else {
+                    return;
+                };
+                if slider_edits
+                    .volume
+                    .is_none_or(|(editing, _)| editing != key)
+                {
+                    slider_edits.volume = Some((key, previous));
+                }
+                if set_draft_volume(&mut draft, key, value) {
+                    menu.status = None;
+                }
+                if !finish_after_sample {
+                    return;
+                }
             }
-            if set_draft_volume(&mut draft, key, value) {
-                menu.status = None;
-            }
-            if !finished_volume {
-                return;
-            }
-            let Some((editing, initial)) = volume_edit.take() else {
-                return;
-            };
-            if draft.volume(editing) == Some(initial) {
-                return;
-            }
-            info!(target: "demo::settings", ?editing, volume_before = initial,
-                volume_after = draft.volume(editing), reason = "volume_drag_finished",
-                "Audio volume preview changed");
-        }
-        UiAction::FinishVolumeEdit
-            if menu.page == MenuPage::Settings && menu.tab == SettingsTab::Audio =>
-        {
-            let Some((editing, initial)) = volume_edit.take() else {
+            let Some((editing, initial)) = slider_edits.volume.take() else {
                 return;
             };
             if draft.volume(editing) == Some(initial) {
@@ -267,21 +271,18 @@ fn handle_requests(
         UiAction::ApplySettings if menu.page == MenuPage::Settings => {
             if sensitivity_inputs
                 .iter()
-                .any(|editor| editor.text.is_composing() || editor.text.pending_paste.is_some())
+                .any(|editor| !sensitivity::can_commit_text(editor.text))
             {
                 menu.status = Some("Finish the current text input before applying.".into());
                 return;
             }
-            if sensitivity_inputs
-                .iter()
-                .any(|editor| editor.input.was_focused || input_focus.get() == Some(editor.entity))
-            {
+            if sensitivity::has_editor_focus(&sensitivity_inputs, input_focus.get()) {
                 normalize_draft_sensitivity(&mut draft);
             }
             match apply_draft(&draft, settings.reborrow(), &mut commands) {
                 Ok(()) => menu.status = Some("Settings applied.".into()),
                 Err(DraftValidationError::SensitivityText) => {
-                    menu.status = Some(super::sensitivity::INPUT_ERROR.into());
+                    menu.status = Some(sensitivity::INPUT_ERROR.into());
                     return;
                 }
                 Err(error) => {
@@ -294,13 +295,13 @@ fn handle_requests(
     }
     if !matches!(action, UiAction::SetVolume(..) | UiAction::FinishVolumeEdit) {
         // 只在其他操作真正被接受后结束旧手势，无效确认或边界调整不破坏初值。
-        *volume_edit = None;
+        slider_edits.volume = None;
     }
     if !matches!(
         action,
         UiAction::SetSensitivity(_) | UiAction::FinishSensitivitySlider
     ) {
-        *sensitivity_slider_edit = None;
+        slider_edits.sensitivity_text = None;
     }
     // 只对本帧真正消费并接受的语义请求反馈，鼠标与确认键并存也只产生一次。
     if let Ok(source) = controllers.single() {

@@ -250,18 +250,12 @@ pub(super) fn sample_slider_pointer(
     for press in presses.read().filter(|press| {
         press.button == PointerButton::Primary && press.pointer.id == PointerId::Mouse
     }) {
-        let mut entity = press.entity;
-        loop {
-            if let Ok(hit) = sliders.get(entity)
-                && slider_tab(hit.slider.key) == state.tab
-            {
-                target = Some((hit.entity, hit.button.index, hit.slider.key));
-                break;
-            }
-            let Ok(parent) = parents.get(entity) else {
-                break;
-            };
-            entity = parent.parent();
+        if let Some(hit) = std::iter::once(press.entity)
+            .chain(parents.iter_ancestors(press.entity))
+            .filter_map(|entity| sliders.get(entity).ok())
+            .find(|hit| slider_tab(hit.slider.key) == state.tab)
+        {
+            target = Some((hit.entity, hit.button.index, hit.slider.key));
         }
     }
     // 只有真实按下消息能开始捕获；重建新树或残留按下组件不能重新触发滑条。

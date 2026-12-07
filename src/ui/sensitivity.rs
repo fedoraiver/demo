@@ -37,30 +37,38 @@ pub(super) struct SensitivityEditing {
 
 pub(super) const INPUT_ERROR: &str = "Enter a mouse sensitivity from 0.01 to 10.00.";
 
+/// 等待原生编辑器结束输入法组合并处理完粘贴，再提交或规范化灵敏度文本。
+pub(super) fn can_commit_text(text: &EditableText) -> bool {
+    !text.is_composing() && text.pending_paste.is_none()
+}
+
 pub(super) fn register(app: &mut App) {
     app.init_resource::<InputFocus>()
-        .init_resource::<SensitivityEditing>()
-        .add_observer(on_text_change)
-        .add_systems(
-            PreUpdate,
-            capture_editing
-                .after(InputSystems)
-                .before(InputFocusSystems::Dispatch)
-                .before(EnhancedInputSystems::Prepare),
-        )
-        .add_systems(
-            PreUpdate,
-            apply_pending_input
-                .after(InputFocusSystems::Dispatch)
-                .after(ImeSystems::HandleEvents),
-        )
-        .add_systems(Update, sync_text.in_set(UiSystems::Style))
-        .add_systems(
-            PostUpdate,
-            normalize_blurred_text
-                .after(EditableTextSystems)
-                .before(bevy::ui::widget::update_editable_text_layout),
-        );
+        .init_resource::<SensitivityEditing>();
+    app.world_mut().spawn((
+        Name::new("Sensitivity text change observer"),
+        Observer::new(on_text_change),
+    ));
+    app.add_systems(
+        PreUpdate,
+        capture_editing
+            .after(InputSystems)
+            .before(InputFocusSystems::Dispatch)
+            .before(EnhancedInputSystems::Prepare),
+    )
+    .add_systems(
+        PreUpdate,
+        apply_pending_input
+            .after(InputFocusSystems::Dispatch)
+            .after(ImeSystems::HandleEvents),
+    )
+    .add_systems(Update, sync_text.in_set(UiSystems::Style))
+    .add_systems(
+        PostUpdate,
+        normalize_blurred_text
+            .after(EditableTextSystems)
+            .before(bevy::ui::widget::update_editable_text_layout),
+    );
 }
 
 pub(super) fn sensitivity_row(theme: &UiTheme, draft: &SettingsDraft) -> impl Scene + use<> {
@@ -198,6 +206,16 @@ pub(super) struct SensitivityEditor {
     pub text: &'static mut EditableText,
 }
 
+/// 请求可能早于失焦处理，提交时也需考虑上一帧仍有焦点的编辑器。
+pub(super) fn has_editor_focus(
+    inputs: &Query<SensitivityEditorReadOnly>,
+    focused: Option<Entity>,
+) -> bool {
+    inputs
+        .iter()
+        .any(|editor| editor.input.was_focused || focused == Some(editor.entity))
+}
+
 /// 原生编辑在 PostUpdate 应用后再处理失焦，合法完成才规范两位。
 pub(super) fn normalize_blurred_text(
     focus: Res<InputFocus>,
@@ -210,7 +228,7 @@ pub(super) fn normalize_blurred_text(
     for mut editor in &mut inputs {
         let focused = window_focused && focus.get() == Some(editor.entity);
         if editor.input.was_focused && !focused {
-            if editor.text.is_composing() || editor.text.pending_paste.is_some() {
+            if !can_commit_text(&editor.text) {
                 continue;
             }
             if normalize_draft_sensitivity(&mut draft) {
