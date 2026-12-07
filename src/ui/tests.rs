@@ -1146,6 +1146,18 @@ mod page_refresh_tests {
             app.world().resource::<MenuState>().status.as_deref(),
             Some(super::super::sensitivity::INPUT_ERROR)
         );
+        request_action(&mut app, UiAction::ApplySettings);
+        assert_eq!(
+            app.world().resource::<MenuState>().status.as_deref(),
+            Some("Finish the current text input before applying.")
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::settings::GameSettings>()
+                .camera
+                .mouse_sensitivity,
+            crate::settings::DEFAULT_MOUSE_SENSITIVITY
+        );
         app.world_mut().write_message(Ime::Commit {
             window,
             value: "00".into(),
@@ -1200,19 +1212,18 @@ mod page_refresh_tests {
             .unwrap()
             .queue_edit(TextEdit::SelectAll);
         app.update();
-        // 注入已完成的剪贴板读取，让原生粘贴处理执行，同时不读写用户的系统剪贴板。
+        // 让原生编辑器在 Apply 同帧处理已完成的读取，不访问系统剪贴板。
         app.world_mut()
             .get_mut::<EditableText>(input)
             .unwrap()
             .pending_paste = Some(ClipboardRead::Ready(Ok("1.234".into())));
-        app.update();
+        request_action(&mut app, UiAction::ApplySettings);
         assert_eq!(
             app.world()
                 .resource::<SettingsDraft>()
                 .mouse_sensitivity_text,
-            "1.234"
+            "1.23"
         );
-        request_action(&mut app, UiAction::ApplySettings);
         let committed = app
             .world()
             .resource::<GameSettings>()
@@ -2606,10 +2617,13 @@ mod pointer_tests {
                 PointerFocusPlugin,
                 ButtonPlugin,
             ))
-            .init_resource::<Activations>()
-            .add_observer(|_: On<Activate>, mut activations: ResMut<Activations>| {
-                activations.count += 1
-            });
+            .init_resource::<Activations>();
+            app.world_mut().spawn((
+                Name::new("Count native button activations"),
+                Observer::new(|_: On<Activate>, mut activations: ResMut<Activations>| {
+                    activations.count += 1;
+                }),
+            ));
         });
         request(&mut app, UiAction::OpenSettings);
         let window = app
@@ -2869,8 +2883,21 @@ mod requests_tests {
         let mut app = test_app();
         request(&mut app, UiAction::OpenSettings);
         request(&mut app, UiAction::SelectTab(SettingsTab::Audio));
-        request(&mut app, UiAction::SetVolume(SettingKey::MasterVolume, 80));
         drain_sounds(&mut app);
+        // 合并当前滑条的采样与同类释放，同帧的零步调整继续保留手势。
+        for action in [
+            UiAction::SetVolume(SettingKey::MasterVolume, 80),
+            UiAction::SetVolume(SettingKey::UiVolume, 21),
+            UiAction::FinishSensitivitySlider,
+            UiAction::Adjust(SettingKey::MasterVolume, 0),
+        ] {
+            app.world_mut().write_message(UiRequest { action });
+        }
+        app.update();
+        let draft = app.world().resource::<SettingsDraft>();
+        assert_eq!(draft.audio.master_volume, 80);
+        assert_eq!(draft.audio.ui_volume, 100);
+        assert!(drain_sounds(&mut app).is_empty());
         request(&mut app, UiAction::Adjust(SettingKey::MasterVolume, 0));
         assert!(drain_sounds(&mut app).is_empty());
         request(&mut app, UiAction::FinishVolumeEdit);
@@ -3664,6 +3691,37 @@ mod scroll_tests {
                     .unwrap()
                     .dragging
             );
+        }
+    }
+
+    #[test]
+    fn settings_scrollbar_observers_have_names_and_follow_their_targets() {
+        let mut app = layout_app(UVec2::new(480, 400));
+        spawn_scrollbar_fixture(&mut app);
+        let (area, track, thumb) = scrollbar_entities(&mut app);
+        let world = app.world_mut();
+        let mut observers = world.query::<(Entity, &Name, &Observer)>();
+        let observers = [
+            (area, "Settings viewport wheel observer"),
+            (track, "Settings scrollbar track press observer"),
+            (track, "Settings scrollbar wheel observer"),
+            (thumb, "Settings scrollbar thumb press observer"),
+        ]
+        .map(|(target, label)| {
+            observers
+                .iter(world)
+                .find_map(|(entity, name, observer)| {
+                    (name.as_str() == label && observer.descriptor().entities() == [target])
+                        .then_some(entity)
+                })
+                .expect(label)
+        });
+
+        world.despawn(track);
+        world.despawn(area);
+        world.flush();
+        for entity in observers {
+            assert!(world.get_entity(entity).is_err());
         }
     }
 

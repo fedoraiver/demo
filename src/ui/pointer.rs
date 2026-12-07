@@ -22,14 +22,21 @@ pub(super) struct PrimaryPress {
 
 pub(super) fn register(app: &mut App) {
     app.add_message::<PointerPress>()
-        .add_message::<PointerInput>()
-        .add_observer(primary_press)
-        .add_observer(clear_primary_press)
-        .add_systems(
-            PreUpdate,
-            clear_cancelled_primary_presses.after(PickingSystems::Last),
-        )
-        .add_systems(Update, pointer_interaction.in_set(UiSystems::Pointer));
+        .add_message::<PointerInput>();
+    let world = app.world_mut();
+    world.spawn((
+        Name::new("Menu primary press observer"),
+        Observer::new(primary_press),
+    ));
+    world.spawn((
+        Name::new("Menu primary press cleanup observer"),
+        Observer::new(clear_primary_press),
+    ));
+    app.add_systems(
+        PreUpdate,
+        clear_cancelled_primary_presses.after(PickingSystems::Last),
+    )
+    .add_systems(Update, pointer_interaction.in_set(UiSystems::Pointer));
 }
 
 fn primary_press(
@@ -129,27 +136,23 @@ pub(super) fn pointer_interaction(
         .read()
         .filter(|press| press.button == PointerButton::Primary)
     {
-        let mut entity = press.entity;
-        loop {
-            if let Ok(hit) = buttons.get(entity) {
-                clicked = Some(hit.entity);
-                *source = MenuInputSource::Pointer;
-                focus.index = hit.button.index;
-                // 原生 PointerFocus 已给数字框聚焦；不重复排队，以免吞掉紧接着的 Enter。
-                if !matches!(
-                    hit.button.action,
-                    UiAction::Adjust(_, 0) | UiAction::EditSensitivity
-                ) {
-                    requests.write(UiRequest {
-                        action: hit.button.action,
-                    });
-                }
-                break;
-            }
-            let Ok(parent) = parents.get(entity) else {
-                break;
-            };
-            entity = parent.parent();
+        let Some(hit) = std::iter::once(press.entity)
+            .chain(parents.iter_ancestors(press.entity))
+            .find_map(|entity| buttons.get(entity).ok())
+        else {
+            continue;
+        };
+        clicked = Some(hit.entity);
+        *source = MenuInputSource::Pointer;
+        focus.index = hit.button.index;
+        // 原生 PointerFocus 已给数字框聚焦，跳过重复排队可保留紧接着的 Enter。
+        if !matches!(
+            hit.button.action,
+            UiAction::Adjust(_, 0) | UiAction::EditSensitivity
+        ) {
+            requests.write(UiRequest {
+                action: hit.button.action,
+            });
         }
     }
     let hovered = buttons

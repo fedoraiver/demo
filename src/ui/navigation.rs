@@ -30,14 +30,27 @@ struct ConfirmAction;
 struct BackAction;
 
 pub(super) fn register(app: &mut App) {
-    app.add_input_context::<MenuContext>()
-        .add_observer(previous)
-        .add_observer(next)
-        .add_observer(left)
-        .add_observer(right)
-        .add_observer(confirm)
-        .add_observer(back)
-        .add_systems(Startup, spawn_menu_input_controller)
+    app.add_input_context::<MenuContext>();
+    let world = app.world_mut();
+    world.spawn((
+        Name::new("Previous menu item observer"),
+        Observer::new(previous),
+    ));
+    world.spawn((Name::new("Next menu item observer"), Observer::new(next)));
+    world.spawn((
+        Name::new("Decrease menu value observer"),
+        Observer::new(left),
+    ));
+    world.spawn((
+        Name::new("Increase menu value observer"),
+        Observer::new(right),
+    ));
+    world.spawn((
+        Name::new("Confirm menu action observer"),
+        Observer::new(confirm),
+    ));
+    world.spawn((Name::new("Back menu action observer"), Observer::new(back)));
+    app.add_systems(Startup, spawn_menu_input_controller)
         .add_systems(
             PreUpdate,
             sync_context
