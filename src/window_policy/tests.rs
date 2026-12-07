@@ -39,8 +39,8 @@ fn headless_policy_does_not_require_native_window_or_create_one() {
 }
 
 mod geometry_tests {
-    use super::super::MIN_LOGICAL_SIZE;
     use super::super::geometry::*;
+    use super::super::{HEIGHT_UNIT, MIN_LOGICAL_SIZE, WIDTH_UNIT};
 
     const MARGINS: Margins = Margins {
         left: 8,
@@ -256,6 +256,79 @@ mod geometry_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn corner_drag_without_reference_rounds_projection_and_size_requests_fit() {
+        // 横纵轴各有 80.5 和 77 个比例单位，角拖投影取 80，尺寸请求按短轴取 77。
+        let proposed = Rect {
+            left: -1500,
+            top: -50,
+            right: -196,
+            bottom: 682,
+        };
+        let dragged = constrain_drag(proposed, ResizeEdge::BottomRight, MARGINS, 96, None, None);
+        assert_eq!(
+            dragged,
+            Rect {
+                right: -204,
+                bottom: 709,
+                ..proposed
+            }
+        );
+
+        let requested = constrain_request(proposed, MARGINS, 96, None);
+        assert_eq!(
+            requested,
+            Rect {
+                left: -1472,
+                right: -224,
+                ..proposed
+            }
+        );
+    }
+
+    #[test]
+    fn tracking_limits_match_maximize_and_size_constraints() {
+        let roomy = Rect {
+            left: -1600,
+            top: 75,
+            right: 0,
+            bottom: 1000,
+        };
+        let cramped = Rect {
+            right: 800,
+            bottom: 560,
+            ..Default::default()
+        };
+        // 119 DPI 时最小尺寸向上取到 75 个比例单位。小工作区最多容纳 49 个单位。
+        for (work, minimum) in [(roomy, (1216, 714)), (cramped, (800, 480))] {
+            let limits = work_area_tracking_limits(work, MARGINS, 119);
+            assert_eq!(limits.maximum_outer_rect, fit_work_area(work, MARGINS));
+            let tracked = limits.minimum_outer_size;
+            assert_eq!((tracked.width, tracked.height), minimum);
+
+            let tiny = Rect {
+                right: work.left + 50,
+                bottom: work.top + 50,
+                ..work
+            };
+            let requested = constrain_request(tiny, MARGINS, 119, Some(work)).outer_size();
+            assert_eq!((requested.width, requested.height), minimum);
+        }
+    }
+
+    #[test]
+    fn work_area_smaller_than_margins_keeps_at_least_one_aspect_unit() {
+        let tiny = Rect {
+            right: 8,
+            bottom: 8,
+            ..Default::default()
+        };
+        let client = tiny.client_size(MARGINS);
+        assert_eq!((client.width, client.height), (-8, -31));
+        let fitted = fit_work_area(tiny, MARGINS).client_size(MARGINS);
+        assert_eq!((fitted.width, fitted.height), (WIDTH_UNIT, HEIGHT_UNIT));
     }
 }
 
