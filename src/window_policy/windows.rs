@@ -22,8 +22,8 @@ use windows_sys::Win32::{
 };
 
 use super::geometry::{
-    HEIGHT_UNIT, Margins, Rect, ResizeEdge, WIDTH_UNIT, available_units, constrain_drag,
-    constrain_request, fit_work_area, minimum_units,
+    Margins, Rect, ResizeEdge, WINDOWS_BASE_DPI, constrain_drag, constrain_request, fit_work_area,
+    work_area_tracking_limits,
 };
 
 const SUBCLASS_ID: usize = 0x4953_4c44;
@@ -85,9 +85,7 @@ pub(super) fn install(handle: &RawHandleWrapper) -> Result<NativeWindowPolicy, S
     {
         return Err("Native window policy is already installed".into());
     }
-    // Windows 的窗口 DPI 是两个轴共用的缩放因子；失败时使用标准 96 DPI。
-    let dpi = unsafe { GetDpiForWindow(hwnd) };
-    let dpi = if dpi == 0 { 96 } else { dpi };
+    let dpi = window_dpi_or_default(unsafe { GetDpiForWindow(hwnd) });
     let state = Rc::new(SubclassState {
         installed: Cell::new(true),
         dpi: Cell::new(dpi),
@@ -117,21 +115,10 @@ pub(super) fn install(handle: &RawHandleWrapper) -> Result<NativeWindowPolicy, S
     };
     // 安装期间窗口仍隐藏；一次性调整初始客户区，此后的尺寸都在原生消息应用前约束。
     if let (Some(rect), Some(margins)) = (window_rect(hwnd), window_margins(hwnd, dpi)) {
-        let work_area = monitor_rect(rect).map(|info| info.rcWork.into());
-        let constrained = constrain_request(rect.into(), margins, dpi, work_area);
+        let work_area = monitor_for_rect(rect).map(|info| info.rcWork.into());
+        let constrained = constrain_request(rect, margins, dpi, work_area);
         // 原生子类已经持有有效引用，初始化产生的嵌套消息同样经过该策略。
-        if unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                constrained.left,
-                constrained.top,
-                constrained.right - constrained.left,
-                constrained.bottom - constrained.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        } == 0
-        {
+        if !apply_outer_rect(hwnd, constrained) {
             return Err(format!(
                 "Failed to initialize constrained native window size: {}",
                 std::io::Error::last_os_error()
@@ -183,9 +170,7 @@ fn process_message(
         WM_ENTERSIZEMOVE => {
             let reference = window_rect(hwnd)
                 .zip(window_margins(hwnd, state.dpi.get()))
-                .map(|(rect, margins)| {
-                    (rect.right - rect.left - margins.width()) as f64 / WIDTH_UNIT as f64
-                });
+                .map(|(rect, margins)| rect.client_size(margins).horizontal_aspect_units());
             // 系统拖框沿拖动起点产生请求，整个手势固定参考值，避免上次约束反馈成反向放大。
             state.drag_start_units.set(reference);
             unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
@@ -195,9 +180,10 @@ fn process_message(
             if let (Some(rect), Some(margins)) =
                 (window_rect(hwnd), window_margins(hwnd, state.dpi.get()))
             {
+                let client = rect.client_size(margins);
                 bevy::log::info!(
-                    physical_width = rect.right - rect.left - margins.width(),
-                    physical_height = rect.bottom - rect.top - margins.height(),
+                    physical_width = client.width,
+                    physical_height = client.height,
                     dpi = state.dpi.get(),
                     reason = "window_size_move_completed",
                     "Native window size and position changed"
@@ -209,7 +195,7 @@ fn process_message(
             // lParam 在 WM_SIZING 中由系统提供可写 RECT，改写发生在窗口尺寸应用前。
             let rect = unsafe { &mut *(lparam as *mut RECT) };
             if let Some(margins) = window_margins(hwnd, state.dpi.get()) {
-                let work_area = monitor_rect(*rect).map(|info| info.rcWork.into());
+                let work_area = monitor_for_rect((*rect).into()).map(|info| info.rcWork.into());
                 let Some(edge) = resize_edge(wparam as u32) else {
                     return unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
                 };
@@ -228,7 +214,7 @@ fn process_message(
         }
         WM_DPICHANGED => {
             let dpi = wparam as u32 & 0xffff;
-            let dpi_before = state.dpi.replace(if dpi == 0 { 96 } else { dpi });
+            let dpi_before = state.dpi.replace(window_dpi_or_default(dpi));
             if let Some(reference) = state.drag_start_units.get() {
                 // 跨屏时拖动参考同时换算到新的物理坐标，仍保持同一个逻辑拖动起点。
                 state
@@ -247,22 +233,11 @@ fn process_message(
         WM_SYSCOMMAND if (wparam as u32 & 0xfff0) == SC_MAXIMIZE => {
             if let (Some(rect), Some(margins)) =
                 (window_rect(hwnd), window_margins(hwnd, state.dpi.get()))
-                && let Some(info) = monitor_rect(rect)
+                && let Some(info) = monitor_for_rect(rect)
             {
                 let expanded = fit_work_area(info.rcWork.into(), margins);
                 // 系统最大化转为最大 16:9 普通窗口，避免显示器比例影响游戏客户区。
-                let applied = unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        expanded.left,
-                        expanded.top,
-                        expanded.right - expanded.left,
-                        expanded.bottom - expanded.top,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    )
-                };
-                if applied != 0 {
+                if apply_outer_rect(hwnd, expanded) {
                     bevy::log::info!(
                         reason = "maximize_request",
                         "Native window expanded within aspect ratio constraints"
@@ -282,20 +257,20 @@ fn process_message(
             let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
             if let (Some(rect), Some(margins)) =
                 (window_rect(hwnd), window_margins(hwnd, state.dpi.get()))
-                && let Some(info) = monitor_rect(rect)
+                && let Some(info) = monitor_for_rect(rect)
             {
                 // 消息处理期间 MINMAXINFO 指针由系统保证有效且可写。
                 let limits = unsafe { &mut *(lparam as *mut MINMAXINFO) };
-                let max_rect = fit_work_area(info.rcWork.into(), margins);
-                let max_units = available_units(info.rcWork.into(), margins);
-                let min_units = minimum_units(state.dpi.get()).min(max_units);
-                limits.ptMinTrackSize.x = min_units * WIDTH_UNIT + margins.width();
-                limits.ptMinTrackSize.y = min_units * HEIGHT_UNIT + margins.height();
-                limits.ptMaxTrackSize.x = max_rect.right - max_rect.left;
-                limits.ptMaxTrackSize.y = max_rect.bottom - max_rect.top;
+                let tracking =
+                    work_area_tracking_limits(info.rcWork.into(), margins, state.dpi.get());
+                let maximum_size = tracking.maximum_outer_rect.outer_size();
+                limits.ptMinTrackSize.x = tracking.minimum_outer_size.width;
+                limits.ptMinTrackSize.y = tracking.minimum_outer_size.height;
+                limits.ptMaxTrackSize.x = maximum_size.width;
+                limits.ptMaxTrackSize.y = maximum_size.height;
                 limits.ptMaxSize = limits.ptMaxTrackSize;
-                limits.ptMaxPosition.x = max_rect.left - info.rcMonitor.left;
-                limits.ptMaxPosition.y = max_rect.top - info.rcMonitor.top;
+                limits.ptMaxPosition.x = tracking.maximum_outer_rect.left - info.rcMonitor.left;
+                limits.ptMaxPosition.y = tracking.maximum_outer_rect.top - info.rcMonitor.top;
             }
             result
         }
@@ -331,7 +306,7 @@ fn process_message(
             } else {
                 current.top
             };
-            let proposed = RECT {
+            let proposed = Rect {
                 left: x,
                 top: y,
                 right: x.saturating_add(if size_unchanged {
@@ -351,18 +326,19 @@ fn process_message(
                 position.flags |= SWP_FRAMECHANGED;
             }
             if let Some(margins) = window_margins(hwnd, state.dpi.get()) {
-                let work_area = monitor_rect(proposed).map(|info| info.rcWork.into());
+                let work_area = monitor_for_rect(proposed).map(|info| info.rcWork.into());
                 let constrained = if style & WS_MAXIMIZE != 0 {
                     work_area
                         .map(|work| fit_work_area(work, margins))
-                        .unwrap_or(proposed.into())
+                        .unwrap_or(proposed)
                 } else {
-                    constrain_request(proposed.into(), margins, state.dpi.get(), work_area)
+                    constrain_request(proposed, margins, state.dpi.get(), work_area)
                 };
+                let size = constrained.outer_size();
                 position.x = constrained.left;
                 position.y = constrained.top;
-                position.cx = constrained.right - constrained.left;
-                position.cy = constrained.bottom - constrained.top;
+                position.cx = size.width;
+                position.cy = size.height;
                 position.flags &= !(SWP_NOMOVE | SWP_NOSIZE);
             }
             result
@@ -372,6 +348,11 @@ fn process_message(
             unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
         }
     }
+}
+
+fn window_dpi_or_default(dpi: u32) -> u32 {
+    // 窗口的两个轴共用 DPI，零值回退到 Windows 基准 DPI。
+    if dpi == 0 { WINDOWS_BASE_DPI } else { dpi }
 }
 
 fn window_margins(hwnd: HWND, dpi: u32) -> Option<Margins> {
@@ -398,13 +379,14 @@ fn window_margins(hwnd: HWND, dpi: u32) -> Option<Margins> {
     })
 }
 
-fn window_rect(hwnd: HWND) -> Option<RECT> {
+fn window_rect(hwnd: HWND) -> Option<Rect> {
     let mut rect = RECT::default();
     // HWND 仅来自仍存活的原生回调或主线程安装流程；失败不访问未初始化数据。
-    (unsafe { GetWindowRect(hwnd, &mut rect) } != 0).then_some(rect)
+    (unsafe { GetWindowRect(hwnd, &mut rect) } != 0).then_some(rect.into())
 }
 
-fn monitor_rect(rect: RECT) -> Option<MONITORINFO> {
+fn monitor_for_rect(rect: Rect) -> Option<MONITORINFO> {
+    let rect = RECT::from(rect);
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -412,6 +394,22 @@ fn monitor_rect(rect: RECT) -> Option<MONITORINFO> {
     // RECT 是屏幕物理坐标，选择请求所在显示器以覆盖跨屏拖动与系统贴靠。
     let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) };
     (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then_some(info)
+}
+
+fn apply_outer_rect(hwnd: HWND, rect: Rect) -> bool {
+    let size = rect.outer_size();
+    // 初始校准与工作区最大化沿用原有 Z 序并避免激活窗口，子类仍会收到尺寸消息。
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            rect.left,
+            rect.top,
+            size.width,
+            size.height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        ) != 0
+    }
 }
 
 impl From<RECT> for Rect {
