@@ -5,7 +5,8 @@ mod collision;
 mod tests;
 
 pub(crate) use collision::{
-    GamePhysicsLayer, held_collision_layers, item_collision_layers, world_collision_layers,
+    GamePhysicsLayer, dynamic_body_ccd, held_collision_layers, item_collision_layers,
+    world_collision_layers,
 };
 #[cfg(test)]
 pub(crate) use tests::ground_body;
@@ -13,7 +14,7 @@ pub(crate) use tests::ground_body;
 use crate::{game_flow::FixedGameplaySystems, settings::PrototypeConfig};
 use avian3d::{prelude::*, schedule::LastPhysicsTick};
 use bevy::{
-    ecs::{query::QueryData, system::SystemChangeTick},
+    ecs::{change_detection::Tick, query::QueryData, system::SystemChangeTick},
     prelude::*,
 };
 
@@ -50,6 +51,21 @@ struct BodyWakeState {
     sleep_timer: Ref<'static, SleepTimer>,
 }
 
+impl BodyWakeStateItem<'_, '_> {
+    /// 以上次物理求解末尾为基线，跳过物理解算对静置身体的写入。
+    fn changed_since_physics_step(&self, last_physics_tick: Tick, this_run: Tick) -> bool {
+        [
+            self.position.last_changed(),
+            self.rotation.last_changed(),
+            self.linear_velocity.last_changed(),
+            self.angular_velocity.last_changed(),
+            self.sleep_timer.last_changed(),
+        ]
+        .into_iter()
+        .any(|tick| tick.is_newer_than(last_physics_tick, this_run))
+    }
+}
+
 /// Avian 的自动唤醒在求解之后；外部冲量和施力应在本步准备求解器之前生效。
 fn wake_changed_bodies(
     mut commands: Commands,
@@ -71,17 +87,7 @@ fn wake_changed_bodies(
 ) {
     let this_run = system_tick.this_run();
     for body in &bodies {
-        // 物理解算自身的写入早于 LastPhysicsTick，不能把静置身体每帧重新唤醒。
-        if [
-            body.position.last_changed(),
-            body.rotation.last_changed(),
-            body.linear_velocity.last_changed(),
-            body.angular_velocity.last_changed(),
-            body.sleep_timer.last_changed(),
-        ]
-        .into_iter()
-        .any(|tick| tick.is_newer_than(last_physics_tick.0, this_run))
-        {
+        if body.changed_since_physics_step(last_physics_tick.0, this_run) {
             commands.queue(WakeBody(body.entity));
             debug!(target: "demo::physics", entity = ?body.entity, reason = "external_physics_change",
                 "Physics body scheduled to wake before simulation");
