@@ -18,6 +18,14 @@ use crate::{
 const GROUND_SIZE_M: f32 = 40.0;
 const GROUND_THICKNESS_M: f32 = 1.0;
 const PLAYER_SPAWN_LIFT_M: f32 = 0.03;
+const PLAYER_SPAWN_Z_M: f32 = 2.0;
+// 依次指定方块的 X、Z 坐标（米）和颜色。
+const CUBE_LAYOUT: [(f32, f32, Color); 3] = [
+    (0.0, 0.7, Color::srgb(0.75, 0.76, 0.78)),
+    (-1.3, -1.0, Color::srgb(0.50, 0.54, 0.58)),
+    (1.3, -1.0, Color::srgb(0.65, 0.67, 0.70)),
+];
+const DESPAWN_ON_SESSION_END: DespawnOnEnter<AppState> = DespawnOnEnter(AppState::MainMenu);
 
 /// 直接由几何体生成灰盒会话。
 pub(crate) struct SceneAssemblyPlugin;
@@ -51,17 +59,13 @@ fn spawn_session(
         GROUND_THICKNESS_M,
         GROUND_SIZE_M,
     ));
-    let ground_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.32, 0.35, 0.39),
-        perceptual_roughness: 1.0,
-        ..default()
-    });
+    let ground_material = materials.add(greybox_material(Color::srgb(0.32, 0.35, 0.39)));
     let ground_transform =
         Transform::from_xyz(0.0, config.ground_y - GROUND_THICKNESS_M * 0.5, 0.0);
     let ground = commands
         .spawn_scene(bsn! {
             Name("Greybox ground")
-            DespawnOnEnter::<AppState>(AppState::MainMenu)
+            DESPAWN_ON_SESSION_END
             Mesh3d(ground_mesh)
             MeshMaterial3d::<StandardMaterial>(ground_material)
             ground_transform
@@ -71,11 +75,12 @@ fn spawn_session(
         })
         .id();
 
-    let player_position = Vec3::new(0.0, config.ground_y + PLAYER_SPAWN_LIFT_M, 2.0);
+    let player_position = Vec3::new(0.0, config.ground_y + PLAYER_SPAWN_LIFT_M, PLAYER_SPAWN_Z_M);
+    // 角色与物品的物理配置由各自模块的原生 Bundle 提供，场景声明复用这些配置。
     let character = commands
         .spawn_scene(bsn! {
             Name("Player")
-            DespawnOnEnter::<AppState>(AppState::MainMenu)
+            DESPAWN_ON_SESSION_END
             Character
             CharacterIntent
             CharacterMotion { grounded: false }
@@ -85,9 +90,7 @@ fn spawn_session(
         .insert(character_body(&config))
         .id();
     let controller = spawn_keyboard_controller(&mut commands, PlayerId { id: 1 }, character);
-    commands
-        .entity(controller)
-        .insert(DespawnOnEnter(AppState::MainMenu));
+    commands.entity(controller).insert(DESPAWN_ON_SESSION_END);
 
     let first_person = FirstPersonCamera::default();
     let camera_transform = first_person.transform(player_position);
@@ -95,7 +98,7 @@ fn spawn_session(
     let camera = commands
         .spawn_scene(bsn! {
             Name("First-person camera")
-            DespawnOnEnter::<AppState>(AppState::MainMenu)
+            DESPAWN_ON_SESSION_END
             Camera3d
             IsDefaultUiCamera
             camera_transform
@@ -110,30 +113,19 @@ fn spawn_session(
         .entity(controller)
         .insert(ControlsCamera { camera });
 
-    let cube_size = config.item_half_height * 2.0;
+    let cube_size = config.item_cube_edge_length();
     let cube_mesh = meshes.add(Cuboid::new(cube_size, cube_size, cube_size));
     // 方块底面使用默认握点，中心抬高半边长，使平视时能看到持物。
     let carry_grip = CarryGrip {
         offset: config.hold_offset + Vec3::Y * config.item_half_height,
     };
-    for (index, (x, z, color)) in [
-        (0.0, 0.7, Color::srgb(0.75, 0.76, 0.78)),
-        (-1.3, -1.0, Color::srgb(0.50, 0.54, 0.58)),
-        (1.3, -1.0, Color::srgb(0.65, 0.67, 0.70)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let material = materials.add(StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 1.0,
-            ..default()
-        });
+    for (index, (x, z, color)) in CUBE_LAYOUT.into_iter().enumerate() {
+        let material = materials.add(greybox_material(color));
         let position = Vec3::new(x, config.ground_y + config.item_half_height, z);
         let item = commands
             .spawn_scene(bsn! {
                 Name({format!("Greybox cube {}", index + 1)})
-                DespawnOnEnter::<AppState>(AppState::MainMenu)
+                DESPAWN_ON_SESSION_END
                 Item
                 Pickable
                 carry_grip
@@ -150,7 +142,7 @@ fn spawn_session(
     let daylight = commands
         .spawn_scene(bsn! {
             Name("Greybox daylight")
-            DespawnOnEnter::<AppState>(AppState::MainMenu)
+            DESPAWN_ON_SESSION_END
             DirectionalLight { illuminance: 12_000.0, shadow_maps_enabled: true }
             Transform::from_xyz(6.0, 10.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y)
         })
@@ -158,6 +150,15 @@ fn spawn_session(
     info!(target: "demo::scene", ?ground, ?character, ?controller, ?camera, ?daylight,
         position = ?player_position, ground_y = config.ground_y,
         reason = "session_started", "Greybox session spawned");
+}
+
+/// 创建地面和方块共用的哑光材质，各表面只指定自己的颜色。
+fn greybox_material(base_color: Color) -> StandardMaterial {
+    StandardMaterial {
+        base_color,
+        perceptual_roughness: 1.0,
+        ..default()
+    }
 }
 
 #[cfg(test)]
