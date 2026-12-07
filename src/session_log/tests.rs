@@ -31,7 +31,7 @@ fn log_plugin_records_session_lifecycle() {
         bevy::log::warn!(target: "wgpu", "Filtered graphics warning");
         assert!(std::panic::catch_unwind(|| panic!("Test panic context")).is_err());
         // panic hook 返回前已同步文件，不能依赖随后退出时的刷新才看到异常。
-        let contents = fs::read_to_string(guard.writer.path.as_ref()).unwrap();
+        let contents = fs::read_to_string(guard.file.path.as_ref()).unwrap();
         assert!(contents.contains("Session panicked"));
         assert!(contents.contains("Test panic context"));
         // 安装真实 Session hook 后，日志工作线程自身异常仍能结束，不能自等 Sync。
@@ -186,16 +186,16 @@ fn failed_console_does_not_fallback_to_synchronous_stderr_or_block_panic_file_sy
         )
         .unwrap();
         guard.console = ConsoleWriter {
-            writer: guard.console_worker.writer.clone(),
+            output: guard.console_worker.writer.clone(),
         };
         logging.console = guard.console.clone();
         app.add_plugins(logging);
-        assert!(guard.console.writer.flush_output().is_err());
+        assert!(guard.console.output.flush_output().is_err());
         // 已知设备故障后仍走实际格式化路径，文件必须收到完整事件。
         info!(target: "demo::test", "Info event after console failure");
         error!(target: "demo::test", "Error event after console failure");
         assert!(std::panic::catch_unwind(|| panic!("Panic after console failure")).is_err());
-        let contents = fs::read_to_string(guard.writer.path.as_ref()).unwrap();
+        let contents = fs::read_to_string(guard.file.path.as_ref()).unwrap();
         for expected in [
             "Info event after console failure",
             "Error event after console failure",
@@ -255,21 +255,21 @@ fn failed_console_does_not_fallback_to_synchronous_stderr_or_block_panic_file_sy
 fn independent_sessions_preserve_previous_logs() {
     let directory = test_directory();
     let first = create_session_file(&directory).unwrap();
-    let mut first_writer = first.writer.clone();
+    let mut first_writer = first.file.output.clone();
     first_writer.write_all(b"first session\n").unwrap();
     first_writer.flush().unwrap();
     let second = create_session_file(&directory).unwrap();
 
     assert_ne!(first.session_id, second.session_id);
-    assert_ne!(first.writer.path, second.writer.path);
+    assert_ne!(first.file.path, second.file.path);
     // 刷新屏障保证磁盘已收到记录，后续会话也不会覆盖前次内容。
     assert_eq!(
-        fs::read_to_string(first.writer.path.as_ref()).unwrap(),
+        fs::read_to_string(first.file.path.as_ref()).unwrap(),
         "first session\n"
     );
     assert!(
         first
-            .writer
+            .file
             .path
             .file_name()
             .unwrap()
@@ -278,8 +278,8 @@ fn independent_sessions_preserve_previous_logs() {
             .starts_with("unix-")
     );
 
-    let first_path = first.writer.path.as_ref().clone();
-    let second_path = second.writer.path.as_ref().clone();
+    let first_path = first.file.path.as_ref().clone();
+    let second_path = second.file.path.as_ref().clone();
     drop(first_writer);
     drop(first);
     drop(second);
@@ -294,21 +294,21 @@ fn tracing_events_include_time_level_target_and_fields() {
     let guard = create_session_file(&directory).unwrap();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
-        .with_writer(guard.writer.clone())
+        .with_writer(guard.file.output.clone())
         .finish();
     // 局部 subscriber 不修改进程级日志设施，也不创建游戏 App 或窗口。
     bevy::log::tracing::subscriber::with_default(subscriber, || {
         info!(target: "demo::test", entity_id = 42, reason = "pickup", "Test event recorded");
     });
-    guard.writer.flush_file().unwrap();
-    let contents = fs::read_to_string(guard.writer.path.as_ref()).unwrap();
+    guard.file.output.flush_output().unwrap();
+    let contents = fs::read_to_string(guard.file.path.as_ref()).unwrap();
     assert!(contents.contains("INFO"));
     assert!(contents.contains("demo::test"));
     assert!(contents.contains("entity_id=42"));
     assert!(contents.contains("pickup"));
     assert!(contents.contains('T') && contents.contains('Z'));
 
-    let path = guard.writer.path.as_ref().clone();
+    let path = guard.file.path.as_ref().clone();
     drop(guard);
     fs::remove_file(path).unwrap();
     remove_test_directory(directory);
@@ -500,10 +500,10 @@ mod output_tests {
     fn shutdown_drains_all_queued_records() {
         let directory = test_directory();
         let guard = create_session_file(&directory).unwrap();
-        let path = guard.writer.path.as_ref().clone();
+        let path = guard.file.path.as_ref().clone();
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
-            .with_writer(guard.writer.clone())
+            .with_writer(guard.file.output.clone())
             .finish();
         bevy::log::tracing::subscriber::with_default(subscriber, || {
             for sequence in 0..1_000 {
@@ -584,7 +584,7 @@ mod output_tests {
             )
             .unwrap();
             worker.writer.write_all(b"Critical state change\n").unwrap();
-            let error = worker.writer.barrier(Barrier::Sync).unwrap_err();
+            let error = worker.writer.sync_output().unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
             assert!(error.to_string().contains("controlled-failed-sink"));
             assert!(worker.writer.write_all(b"Next state\n").is_err());
@@ -648,7 +648,7 @@ mod output_tests {
             info!(target: "demo::test", "Prior state change");
             error!(target: "demo::session_log", "Session panicked");
         });
-        worker.writer.barrier(Barrier::Sync).unwrap();
+        worker.writer.sync_output().unwrap();
         let synced = String::from_utf8(synced_contents.lock().unwrap().clone()).unwrap();
         assert_eq!(synced.lines().count(), 2);
         assert!(

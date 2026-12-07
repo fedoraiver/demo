@@ -31,51 +31,61 @@ impl LogSink for File {
 impl LogSink for io::Stderr {}
 
 #[derive(Clone, Copy)]
-pub(super) enum Barrier {
+enum Barrier {
     Flush,
     Sync,
     Shutdown,
 }
 
-pub(super) enum OutputCommand {
+enum OutputCommand {
     Record(Vec<u8>),
     Barrier(Barrier, mpsc::Sender<io::Result<()>>),
 }
 
 #[derive(Clone)]
-pub(super) struct OutputFailure {
-    pub(super) kind: io::ErrorKind,
-    pub(super) message: String,
+struct OutputFailure {
+    kind: io::ErrorKind,
+    message: String,
 }
 
 impl OutputFailure {
-    pub(super) fn error(&self) -> io::Error {
+    fn error(&self) -> io::Error {
         io::Error::new(self.kind, self.message.clone())
     }
 }
 
 // 锁只保护首个 I/O 错误；工作线程执行 Write 时不持锁，生产线程不会等待慢设备。
-pub(super) type FailureState = Arc<Mutex<Option<OutputFailure>>>;
+type FailureState = Arc<Mutex<Option<OutputFailure>>>;
 
 #[derive(Clone)]
 pub(super) struct QueuedWriter {
     pub(super) queue: Arc<Mutex<OutputQueue>>,
-    pub(super) failure: FailureState,
-    pub(super) worker_id: ThreadId,
-    pub(super) label: Arc<str>,
+    failure: FailureState,
+    worker_id: ThreadId,
+    label: Arc<str>,
 }
 
 pub(super) struct OutputQueue {
-    pub(super) sender: mpsc::Sender<OutputCommand>,
+    sender: mpsc::Sender<OutputCommand>,
     pub(super) closing: bool,
 }
 
 impl QueuedWriter {
-    pub(super) fn failure(&self) -> io::Result<()> {
+    /// 等待已入队的记录写入并刷新输出。
+    pub(super) fn flush_output(&self) -> io::Result<()> {
+        self.barrier(Barrier::Flush)
+    }
+
+    /// 等待已入队的记录写入并执行设备同步。对于会话文件，还要等待 `sync_data`。
+    pub(super) fn sync_output(&self) -> io::Result<()> {
+        self.barrier(Barrier::Sync)
+    }
+
+    fn failure(&self) -> io::Result<()> {
         failure_result(&self.failure)
     }
 
-    pub(super) fn disconnected(&self) -> io::Error {
+    fn disconnected(&self) -> io::Error {
         self.failure().err().unwrap_or_else(|| {
             io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -84,7 +94,7 @@ impl QueuedWriter {
         })
     }
 
-    pub(super) fn barrier(&self, barrier: Barrier) -> io::Result<()> {
+    fn barrier(&self, barrier: Barrier) -> io::Result<()> {
         if thread::current().id() == self.worker_id {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
@@ -96,7 +106,7 @@ impl QueuedWriter {
         receiver.recv().map_err(|_| self.disconnected())?
     }
 
-    pub(super) fn enqueue(&self, command: OutputCommand) -> io::Result<()> {
+    fn enqueue(&self, command: OutputCommand) -> io::Result<()> {
         // 提交与关闭共用短锁，避免 Shutdown 后仍返回写入成功却遗失尾部记录。
         // 此锁不跨越设备 I/O 或屏障等待，因此控制台/文件堵塞不会传回生产线程。
         let mut queue = self
@@ -113,10 +123,6 @@ impl QueuedWriter {
             queue.closing = true;
         }
         queue.sender.send(command).map_err(|_| self.disconnected())
-    }
-
-    pub(super) fn flush_output(&self) -> io::Result<()> {
-        self.barrier(Barrier::Flush)
     }
 }
 
