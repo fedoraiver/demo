@@ -1,6 +1,9 @@
 //! 真实无窗口固定步覆盖接地、运动、跳跃和跨渲染帧率的一次性意图。
 
-use super::motion::update_grounded;
+use super::motion::{
+    GROUND_PROBE_DISTANCE_M, GROUND_PROBE_RADIUS_RATIO, GROUND_SUPPORT_MIN_NORMAL_Y,
+    jump_characters, update_grounded,
+};
 use crate::character::character_body;
 use crate::item_interaction::item_body;
 use crate::{
@@ -174,16 +177,16 @@ fn ground_probe_finds_floor_after_a_nearer_wall_hit() {
             move |config: Res<PrototypeConfig>, spatial_query: SpatialQuery| {
                 let closest = spatial_query
                     .cast_shape(
-                        &Collider::sphere(config.character_radius * 0.8),
+                        &Collider::sphere(config.character_radius * GROUND_PROBE_RADIUS_RATIO),
                         Vec3::Y * config.character_radius,
                         Quat::IDENTITY,
                         Dir3::NEG_Y,
-                        &ShapeCastConfig::from_max_distance(0.12),
+                        &ShapeCastConfig::from_max_distance(GROUND_PROBE_DISTANCE_M),
                         &SpatialQueryFilter::from_excluded_entities([character]),
                     )
                     .unwrap();
                 assert_eq!(closest.entity, wall);
-                assert!(closest.normal1.y < 0.65);
+                assert!(closest.normal1.y < GROUND_SUPPORT_MIN_NORMAL_Y);
             },
             update_grounded,
         )
@@ -318,6 +321,46 @@ fn jump_is_consumed_once_and_gravity_lands_on_collider() {
             .grounded
     );
     assert!(app.world().get::<Position>(character).unwrap().y.abs() < 0.03);
+}
+
+#[test]
+fn jump_system_only_marks_intent_changed_when_consuming_a_request() {
+    let mut app = test_app();
+    let character = spawn_character(&mut app, Vec3::Y * 5.0, default());
+    step(&mut app, 1);
+    let world = app.world_mut();
+    assert!(!world.get::<CharacterMotion>(character).unwrap().grounded);
+    let velocity_before = world.get::<LinearVelocity>(character).unwrap().0;
+
+    // 单独运行跳跃系统，避免同一固定步的交互或输入写入影响变更标记。
+    let mut schedule = Schedule::default();
+    schedule.add_systems(jump_characters);
+    world.clear_trackers();
+    schedule.run(world);
+    assert!(
+        !world
+            .entity(character)
+            .get_ref::<CharacterIntent>()
+            .unwrap()
+            .is_changed()
+    );
+
+    world
+        .get_mut::<CharacterIntent>(character)
+        .unwrap()
+        .jump_pending = true;
+    world.clear_trackers();
+    schedule.run(world);
+    let intent = world
+        .entity(character)
+        .get_ref::<CharacterIntent>()
+        .unwrap();
+    assert!(!intent.jump_pending);
+    assert!(intent.is_changed());
+    assert_eq!(
+        world.get::<LinearVelocity>(character).unwrap().0,
+        velocity_before
+    );
 }
 
 #[test]
