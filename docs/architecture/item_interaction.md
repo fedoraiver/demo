@@ -10,6 +10,7 @@
 
 - 拾取用 `InteractingCharacter` 消费交互意图，通过 `FreePickable` 读取可拾取物品。`BodyPose` 提供可复用的 Avian 位置和旋转数据。
 - `HeldItemForAttachment` 提供完成挂接所需的箱体质量、形状和表面参数。`HeldItemForAlignment` 提供挂接姿态和可选的 `CarryGrip`。路径检查通过 `RotationObstacle` 读取障碍的形状、位姿和刚体归属。
+- `HeldItemForTurn` 提供转向扫掠所需的碰撞形状和挂接姿态，以及受阻释放时使用的线速度和角速度。
 - 物理同步用 `HolderPhysics` 读取持有者的位姿、速度与质心，用 `HeldPhysics` 的 `BodyKinematics` 更新箱体位姿和速度，并用 `HeldColliderPose` 更新代理姿态。`HeldPresentation` 更新持握目标与物品的显示姿态。
 - 主动释放与失效关系清理都通过 `BodyKinematicsReadOnly` 读取箱体位姿和速度。失效关系清理将它嵌入 `HeldItemForRelease`。
 

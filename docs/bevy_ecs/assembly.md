@@ -1,0 +1,7 @@
+# Scene 与 UI 装配规范
+
+- `Scene`、UI 和其他 `Entity` 层级优先用 Rust 内嵌 `bsn!`（Bevy Scene Notation）及可组合的 `Scene` 函数声明 `Component`、初始值和子 `Entity`。按职责提取能提高可读性、支持参数化或有复用价值的装配函数。
+- 一起插入的一组 `Component` 可以用元组或具名 `Bundle` 组织。使用 `#[require(...)]` 声明 Required Components，Bevy 在插入 `Component` 时递归补齐缺少的依赖。同一次装配显式提供的值优先于依赖的默认构造值。`insert_if_new` 保留已有值，只插入缺少的 `Component`。需要随功能关闭移除依赖时，明确负责清理的 `System`。[Required Components](https://docs.rs/bevy_ecs/0.20.1/bevy_ecs/component/trait.Component.html#required-components)
+- 运行时输入、交互、状态变化和逐帧更新由 `System` 或 `Observer` 实现。动态构造、第三方 UI（如 Egui）或当前 BSN API 表达不便时，可以使用 `Commands` 或框架原生 API，并在相关中文注释中说明原因。
+- 需要访问 BSN 装配完成的层级时，用 `On<Ready>` 监听目标层级的根 `Entity`。`ResolvedScene` 在写入该 `Entity` 的 `Bundle` 并装配关联的 `Entity` 后触发 `Ready`，`Add` 的 `Observer` 和 Component Hook 可能更早运行。读取实际 UI 尺寸时，将读取的 `System` 安排在 `Scene` 生效后的 `UiSystems::Layout` 之后。[Ready](https://docs.rs/bevy_scene/0.20.1/bevy_scene/struct.Ready.html) · [UiSystems](https://docs.rs/bevy_ui/0.20.1/bevy_ui/enum.UiSystems.html)
+- 首次 `Ready` 所需的数据和命名的 `Observer` 随 BSN 装配，也可以在应用 `Scene` 前完成准备。设置滚动区通过 `@named_observer(...)` 为 BSN 中的目标注册 `Observer`。成功应用 `commands.spawn_scene(...)` 时，首次 `Ready` 在该 `Command` 内触发。对返回值继续链式调用 `.observe(...)` 或 `.insert(...)`，后续的 `Command` 此时尚未执行。[Observer 注册规范](communication.md#evententityevent-与-observer) · [设置滚动区](../../src/ui/scroll.rs) · [spawn_scene 实现](https://github.com/bevyengine/bevy/blob/a0577b5c6a7b208719dd761c5c6a7a539e472a97/crates/bevy_scene/src/spawn.rs#L361-L370)

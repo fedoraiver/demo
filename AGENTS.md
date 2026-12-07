@@ -28,7 +28,7 @@ assets/                Runtime resources
 
 ## Required Reading
 
-- Before changing code, read the [Development Standards](docs/development.md), [Bevy App and Project Modules](docs/architecture/README.md), the relevant module references, and the [Testing Guide](docs/testing/README.md). Project states, clocks, and cross-feature scheduling are maintained in [Game Flow](docs/architecture/game_flow.md).
+- Before changing code, read the [Development Standards](docs/development.md), [Bevy ECS Standards README](docs/bevy_ecs/README.md), [Bevy App and Project Modules](docs/architecture/README.md), the relevant module references, and the [Testing Guide](docs/testing/README.md). Then read the ECS topic references that apply to the change. Project states, clocks, and cross-feature scheduling are maintained in [Game Flow](docs/architecture/game_flow.md).
 - When investigating a regression or changing a previously affected path, consult relevant [incident records](docs/postmortem/README.md) for failure conditions and regression checks.
 - For gameplay requirements, read the [Game Design](docs/game-design.md) and related issues. Distinguish confirmed decisions, design suggestions, and open questions. See the [Player Guide](docs/player-guide.md) for currently available capabilities, controls, and configuration; the source code is authoritative for actual implementation.
 - For documentation-only changes, read the affected documents and their applicable writing rules, then check content and links.
@@ -40,7 +40,6 @@ assets/                Runtime resources
 
 - Each feature directory under `src/` owns exactly one project `Plugin`. Keep implementation files flat within that feature and follow the [test organization rules](docs/development.md#测试代码组织); do not hide additional project plugins in the directory. Each entry point in `apps/` imports its source modules, constructs its Bevy App, and registers its gameplay plugins, backends, and diagnostics. Cross-feature scheduling uses the shared contracts in [Game Flow](docs/architecture/game_flow.md#调度与模拟边界).
 - All new or modified game logic must follow ECS and use this project's Bevy implementation. Keep entity identity, component data, shared resources, and system behavior in their respective roles.
-- Prefer BSN-style declarative code when assembling scenes, UI, and other entity hierarchies, clearly expressing component composition and child entity structure. Keep runtime behavior in ECS systems or Observers. See the [Scene and UI Assembly Standards](docs/development.md#场景与-ui-装配规范) for the full rules.
 - Keep all temporary repository files under the root `tmp/` directory and do not commit them. See the [Temporary File Rules](docs/development.md#临时文件管理) for details.
 - Before changing code, dependencies, or build configuration, look up related GitHub Issues and follow the [Issue tracking workflow](docs/issue-tracker.md#开发记录) through handoff.
 - Use Conventional Commits for commit titles, with the title language determined by explicit user instructions or repository convention. Write commit bodies in Chinese and describe only changes, reasons, and necessary impact. Preserve fixed footer markers verbatim and write their accompanying natural-language descriptions in Chinese.

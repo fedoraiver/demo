@@ -10,8 +10,7 @@
 
 `FirstPersonPlugin` 使用显式安装的 `bevy_enhanced_input` 注册 `MoveAction`、`LookAction`、`JumpAction` 和 `InteractAction`。设备绑定位于控制者的 `GameplayContext`，Observer 从事件的 `context` 查到对应控制目标，再写入目标状态。
 
-- `ControllerTargets` 读取控制者的 `ControlsCharacter` 和 `ControlsCamera`，供角色朝向与可见性同步使用。
-- `HeldItemForTurn` 提供转向扫掠所需的碰撞形状和挂接姿态，以及受阻释放时使用的线速度和角速度。
+- `ControlledCharacterIntents` 通过有效的玩法控制者读取并更新对应角色的输入意图。角色朝向使用 `ControllerTargets` 读取控制者的 `ControlsCharacter` 和 `ControlsCamera`。
 
 移动、跳跃和交互沿下面的路径进入固定模拟：
 
@@ -19,7 +18,7 @@
 设备绑定 → Enhanced Input 动作 → 控制者 → CharacterIntent → FixedUpdate
 ```
 
-`CharacterIntent.movement` 保存持续有效的移动轴，动作完成或取消时归零。跳跃和交互使用 `Press` 与 `require_reset` 产生单次请求，Observer 将相应的 `pending` 置为 `true`，固定步通过 `std::mem::take` 消费并清除。没有固定步的渲染帧不会丢失请求；消费前的同类请求会合并为一次布尔请求，当前没有动作队列。
+`CharacterIntent.movement` 保存持续有效的移动轴，动作完成或取消时归零。跳跃和交互使用 `Press` 与 `require_reset` 产生单次请求，Observer 将相应的 `pending` 置为 `true`，固定步消费并清除已提交的请求。没有固定步的渲染帧会保留请求。消费前的同类请求合并为一次布尔请求。
 
 观察动作直接更新相机持续状态：
 
@@ -31,7 +30,7 @@
 
 `on_camera_look` 按灵敏度和 Y 轴设置更新角度，不乘帧时间。角色朝向和移动只读取水平角，镜头位于角色眼位，初始平视。角度边界与眼位见 [当前操作](../player-guide.md#当前操作)，显示链顺序见 [调度与模拟边界](game_flow.md#调度与模拟边界)。
 
-`sync_character_visibility` 在镜头更新后按有效控制关联隐藏对应角色视觉子实体的 `CharacterVisual`，持有物与其他角色保持显示。玩法运行时，相机或控制者丢失、关联不再有效且不存在其他有效关联指向同一角色时，将人物视觉子实体设为 `Visibility::Inherited`。其最终可见性仍受父级影响。
+`sync_character_visibility` 在镜头更新后通过角色上的 `CharacterControllers` 反向索引查找有效控制者和相机，隐藏对应角色的 `CharacterVisual`，持有物与其他角色保持显示。玩法运行时，角色失去所有有效控制关联后，其视觉子实体恢复为 `Visibility::Inherited`，最终可见性仍受父级影响。
 
 ## 鼠标捕获与输入归属
 

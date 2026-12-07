@@ -22,6 +22,7 @@ Each fact has one complete home. Elsewhere, summarize briefly and link there.
 | [player-guide.md](player-guide.md) | Player-facing capabilities, controls, settings, resources, and log locations | Internal implementation details or unconfirmed gameplay |
 | [game-design.md](game-design.md) | Confirmed gameplay decisions, proposals, and open questions | Claims that experiments or assets establish implemented gameplay |
 | [development.md](development.md) | Repository-wide engineering conventions, build setup, and development workflow | Module-specific constraints, regression scenarios, and incident history |
+| [bevy_ecs/](bevy_ecs/README.md) | Project conventions for ECS data, systems, assembly, scheduling, communication, and lifecycle | Project state transitions and module-specific runtime contracts |
 | [architecture/README.md](architecture/README.md) | Generic Bevy App concepts, default lifecycle, and the project module index | Project-specific startup, states, clocks, scheduling, or module implementation details outside the module index |
 | [architecture/game_flow.md](architecture/game_flow.md) | Project application states, clocks, session lifecycle, and cross-feature scheduling contracts | Duplicated generic Bevy explanations or other modules' internal behavior |
 | [architecture/](architecture/) | Module-owned ECS responsibilities, relationships, internal scheduling, lifecycle, and failure boundaries | Duplicated shared contracts, asset authoring guides, or decision history |
