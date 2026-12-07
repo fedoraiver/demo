@@ -1,6 +1,7 @@
 //! F3 切换鼠标捕获状态，并在检查器启用时同步输入归属。
 
 use super::*;
+use crate::game_flow::allows_gameplay;
 #[cfg(feature = "inspector")]
 use bevy_inspector_egui::bevy_egui::egui;
 
@@ -19,9 +20,7 @@ pub(super) fn sync_mouse_capture(
     >,
     app_state: Option<Res<State<AppState>>>,
 ) {
-    let running = app_state
-        .as_ref()
-        .is_none_or(|state| *state.get() == AppState::Running);
+    let running = allows_gameplay(app_state.map(|state| *state.get()));
     let Ok((window_entity, window, mut cursor)) = windows.single_mut() else {
         focus_events.clear();
         for mut camera in &mut cameras {

@@ -136,11 +136,12 @@ impl FirstPersonCamera {
             .with_rotation(Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch))
     }
 
-    fn apply_vertical_look(&mut self, delta: f32) {
-        self.pitch = (self.pitch + delta).clamp(
+    /// 根据观察位移对应的弧度增量计算受限的俯仰角。
+    fn pitch_after_look(&self, delta_radians: f32) -> f32 {
+        (self.pitch + delta_radians).clamp(
             -PITCH_LIMIT_DEGREES.to_radians(),
             PITCH_LIMIT_DEGREES.to_radians(),
-        );
+        )
     }
 }
 
@@ -172,9 +173,12 @@ impl Plugin for FirstPersonPlugin {
             .after(EguiPreUpdateSet::InitContexts)
             .before(EguiPreUpdateSet::ProcessInput);
         app.init_resource::<GameSettings>()
-            .add_message::<WindowFocused>()
-            .add_observer(on_camera_look)
-            .add_systems(PreUpdate, capture)
+            .add_message::<WindowFocused>();
+        app.world_mut().spawn((
+            Name::new("Apply first-person camera look"),
+            Observer::new(on_camera_look),
+        ));
+        app.add_systems(PreUpdate, capture)
             .add_systems(
                 FixedUpdate,
                 sync_character_facing
@@ -197,12 +201,28 @@ impl Plugin for FirstPersonPlugin {
 }
 
 fn register_input_actions(app: &mut App) {
-    app.add_input_context::<GameplayContext>()
-        .add_observer(record_movement)
-        .add_observer(clear_completed_movement)
-        .add_observer(clear_cancelled_movement)
-        .add_observer(request_jump)
-        .add_observer(request_interaction);
+    app.add_input_context::<GameplayContext>();
+    let world = app.world_mut();
+    world.spawn((
+        Name::new("Record character movement input"),
+        Observer::new(record_movement),
+    ));
+    world.spawn((
+        Name::new("Clear completed movement input"),
+        Observer::new(clear_completed_movement),
+    ));
+    world.spawn((
+        Name::new("Clear cancelled movement input"),
+        Observer::new(clear_cancelled_movement),
+    ));
+    world.spawn((
+        Name::new("Request character jump"),
+        Observer::new(request_jump),
+    ));
+    world.spawn((
+        Name::new("Request item interaction"),
+        Observer::new(request_interaction),
+    ));
 }
 
 fn suspend_controls(
