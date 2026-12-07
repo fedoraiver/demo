@@ -7,7 +7,7 @@ mod attachment_tests {
 
     use super::*;
     use crate::character::character_body;
-    use crate::item_interaction::item_body;
+    use crate::item_interaction::{item_body, lifecycle::ReleaseHeldItem};
     use crate::{
         character::{Character, CharacterIntent, CharacterMotion, CharacterPlugin},
         game_flow::configure_feature_order,
@@ -84,21 +84,24 @@ mod attachment_tests {
         struct ReservedProxy {
             entity: Entity,
         }
-        app.add_observer(
-            |event: On<Add<HeldAttachment>>,
-             attachments: Query<(&HeldAttachment, &ItemCollider)>,
-             names: Query<&Name>,
-             mut commands: Commands| {
-                let (attachment, item_collider) = attachments.get(event.entity).unwrap();
-                let proxy = item_collider.get().unwrap();
-                assert!(attachment.pending);
-                assert_eq!(
-                    names.get(proxy).unwrap().as_str(),
-                    "Held item collision proxy"
-                );
-                commands.insert_resource(ReservedProxy { entity: proxy });
-            },
-        );
+        app.world_mut().spawn((
+            Name::new("Record reserved held item proxy"),
+            Observer::new(
+                |event: On<Add<HeldAttachment>>,
+                 attachments: Query<(&HeldAttachment, &ItemCollider)>,
+                 names: Query<&Name>,
+                 mut commands: Commands| {
+                    let (attachment, item_collider) = attachments.get(event.entity).unwrap();
+                    let proxy = item_collider.get().unwrap();
+                    assert!(attachment.pending);
+                    assert_eq!(
+                        names.get(proxy).unwrap().as_str(),
+                        "Held item collision proxy"
+                    );
+                    commands.insert_resource(ReservedProxy { entity: proxy });
+                },
+            ),
+        ));
         let (holder, item) = actors(&mut app);
         steps(&mut app, 30);
         let before = app.world().get::<Position>(item).unwrap().0;
@@ -158,10 +161,23 @@ mod attachment_tests {
             .with_rotation(app.world().get::<Rotation>(item).unwrap().0);
         let linear = Vec3::new(2.0, -0.25, 1.0);
         let angular = Vec3::new(0.0, 0.8, 0.0);
-        // 只执行卸载命令核对瞬间快照，不混入下一次重力和接触求解。
+        // 只执行卸载命令核对瞬间快照。重复请求不能用较晚的值覆盖首次释放。
         let mut schedule = Schedule::default();
         schedule.add_systems(move |mut commands: Commands| {
-            release_item(&mut commands, item, pose, linear, angular, "turn_collision");
+            commands.queue(ReleaseHeldItem {
+                item,
+                pose,
+                linear_velocity: linear,
+                angular_velocity: angular,
+                reason: "turn_collision",
+            });
+            commands.queue(ReleaseHeldItem {
+                item,
+                pose: Transform::IDENTITY,
+                linear_velocity: Vec3::ZERO,
+                angular_velocity: Vec3::ZERO,
+                reason: "interact_action_release",
+            });
         });
         schedule.run(app.world_mut());
         let world = app.world();
@@ -389,14 +405,17 @@ mod attachment_tests {
     #[test]
     fn proxy_removed_before_attachment_finishes_restores_the_independent_box() {
         let mut app = app();
-        app.add_observer(
-            |event: On<Add<HeldAttachment>>,
-             colliders: Query<&ItemCollider>,
-             mut commands: Commands| {
-                let proxy = colliders.get(event.entity).unwrap().get().unwrap();
-                commands.entity(proxy).despawn();
-            },
-        );
+        app.world_mut().spawn((
+            Name::new("Despawn proxy before completing held item attachment"),
+            Observer::new(
+                |event: On<Add<HeldAttachment>>,
+                 colliders: Query<&ItemCollider>,
+                 mut commands: Commands| {
+                    let proxy = colliders.get(event.entity).unwrap().get().unwrap();
+                    commands.entity(proxy).despawn();
+                },
+            ),
+        ));
         let (holder, item) = actors(&mut app);
         steps(&mut app, 30);
         pick_up(&mut app, holder);
@@ -916,11 +935,19 @@ mod frame_tests {
             .resource::<GameSettings>()
             .camera
             .mouse_sensitivity;
-        fixture.app.world_mut().write_message(MouseMotion {
+        let fixed_before = fixture.app.world().resource::<Time<Fixed>>().elapsed();
+        let linear_before = Vec3::new(1.0, 2.0, 0.5);
+        let angular_before = Vec3::new(0.5, 1.0, 0.0);
+        // 在转向帧前写入箱体速度，以辨别释放时读取的实际速度与持物同步派生的速度。
+        let world = fixture.app.world_mut();
+        world.get_mut::<LinearVelocity>(fixture.item).unwrap().0 = linear_before;
+        world.get_mut::<AngularVelocity>(fixture.item).unwrap().0 = angular_before;
+        world.write_message(MouseMotion {
             delta: Vec2::X * (-angle / sensitivity),
         });
         fixture.app.update();
         let world = fixture.app.world();
+        assert_eq!(world.resource::<Time<Fixed>>().elapsed(), fixed_before);
         assert!(
             world.get::<HeldBy>(fixture.item).is_none(),
             "The blocked rotation arc must release the item in this frame"
@@ -930,6 +957,14 @@ mod frame_tests {
             Some(&RigidBody::Dynamic)
         );
         assert!(world.get_entity(proxy).is_err());
+        assert_eq!(
+            world.get::<LinearVelocity>(fixture.item).unwrap().0,
+            linear_before
+        );
+        assert_eq!(
+            world.get::<AngularVelocity>(fixture.item).unwrap().0,
+            angular_before
+        );
         let item = world.get::<Transform>(fixture.item).unwrap();
         assert!(
             world

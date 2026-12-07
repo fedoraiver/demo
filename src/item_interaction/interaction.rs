@@ -1,9 +1,10 @@
 //! 消费一次性交互意图，以视线和本批次预留选择物品；释放保留真实位姿和速度。
 
 use super::{
-    HeldBy, HeldTarget, Pickable, begin_attachment,
+    HeldBy, HeldTarget, Pickable,
+    attachment::begin_attachment,
+    lifecycle::ReleaseHeldItem,
     queries::{BodyKinematicsReadOnly, FreePickable, InteractingCharacter},
-    release_item,
 };
 use crate::{character::Character, settings::PrototypeConfig};
 use avian3d::prelude::*;
@@ -22,27 +23,23 @@ pub(super) fn handle_interaction(
 ) {
     reserved.clear();
     for mut character in &mut characters {
-        if !std::mem::take(&mut character.intent.interact_pending) {
+        if !character.intent.interact_pending {
             continue;
         }
+        character.intent.interact_pending = false;
         if let Some(item) = character.holding.and_then(|items| items.iter().next()) {
             if let Ok(body) = held_items.get(item) {
-                release_item(
-                    &mut commands,
+                commands.queue(ReleaseHeldItem::from_body(
                     item,
-                    Transform {
-                        translation: body.position.0,
-                        rotation: body.rotation.0,
-                        scale: body.transform.scale,
-                    },
-                    body.velocity.0,
-                    body.angular_velocity.0,
+                    body,
                     "interact_action_release",
-                );
+                ));
             }
             continue;
         }
         let origin = character.pose.position.0 + Vec3::Y * config.hold_offset.y;
+        let pickup_radius_squared = config.pickup_radius.powi(2);
+        let sight_filter = SpatialQueryFilter::from_excluded_entities([character.entity]);
         let nearest = pickables
             .iter()
             .filter(|item| !reserved.contains(&item.entity))
@@ -52,7 +49,7 @@ pub(super) fn handle_interaction(
                     .position
                     .0
                     .distance_squared(item.pose.position.0);
-                if distance > config.pickup_radius.powi(2) {
+                if distance > pickup_radius_squared {
                     return None;
                 }
                 // 碰撞世界也约束拾取视线，不能隔着墙抓取箱子。
@@ -63,45 +60,29 @@ pub(super) fn handle_interaction(
                         direction,
                         offset.length(),
                         true,
-                        &SpatialQueryFilter::from_excluded_entities([character.entity]),
+                        &sight_filter,
                     )
                     && hit.entity != item.entity
                 {
                     return None;
                 }
-                Some((item.entity, distance))
+                Some((item, distance))
             })
             .min_by(|(_, a), (_, b)| a.total_cmp(b));
-        if let Some((item, distance_squared)) = nearest {
+        if let Some((pickable, distance_squared)) = nearest {
+            let item = pickable.entity;
             // 同批次延迟命令尚未应用，预留集合防止两个角色同时占用一件物体。
             reserved.insert(item);
-            commands.entity(item).insert((
-                HeldBy {
-                    holder: character.entity,
-                },
+            begin_attachment(
+                &mut commands,
+                character.entity,
+                &character.pose,
                 HeldTarget {
                     translation: character.pose.position.0
                         + character.transform.rotation * config.hold_offset,
                     rotation: character.transform.rotation,
                 },
-            ));
-            let pickable = pickables
-                .get(item)
-                .expect("Selected carryable must remain in the interaction query");
-            begin_attachment(
-                &mut commands,
-                item,
-                Transform::from_translation(character.pose.position.0)
-                    .with_rotation(character.pose.rotation.0),
-                Transform {
-                    translation: pickable.pose.position.0,
-                    rotation: pickable.pose.rotation.0,
-                    scale: pickable.transform.scale,
-                },
-                *pickable.rigid_body,
-                pickable.translation_paused,
-                pickable.rotation_paused,
-                pickable.collider_disabled,
+                pickable,
             );
             info!(target: "demo::gameplay",
                 character = ?character.entity,

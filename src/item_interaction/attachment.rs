@@ -1,10 +1,13 @@
 //! 保留拾取瞬间姿态，并沿连续碰撞查询允许的路径逐步对齐到握点。
 
 use super::{
-    CarryRotationQuery, HeldAttachment, HeldCollider, HeldCollisionProxy, Pickable,
+    CarryGrip, CarryRotationQuery, HeldAttachment, HeldBy, HeldCollider, HeldCollisionProxy,
+    HeldTarget, Pickable,
     components::CarryBaseMass,
-    queries::{BodyPose, HeldItemForAlignment, HeldItemForAttachment},
-    release_item,
+    lifecycle::ReleaseHeldItem,
+    queries::{
+        BodyPose, BodyPoseItem, FreePickableItem, HeldItemForAlignment, HeldItemForAttachment,
+    },
 };
 use crate::{character::Character, settings::PrototypeConfig};
 use avian3d::prelude::*;
@@ -17,42 +20,46 @@ const ALIGN_BLOCKED_TIMEOUT: f32 = 0.35;
 const ALIGN_POSITION_TOLERANCE_SQUARED_M2: f32 = 1e-8;
 const ALIGN_ANGLE_TOLERANCE_RAD: f32 = 0.0001;
 
-/// 开始挂接但不改变箱子的世界姿态，等待刚体移除及其 Observer 命令完成。
+/// 排队建立持有关系和挂接状态。箱子保留世界姿态，挂接等待刚体移除及其 Observer 命令完成。
 pub(super) fn begin_attachment(
     commands: &mut Commands,
-    item: Entity,
-    holder_pose: Transform,
-    item_pose: Transform,
-    free_body: RigidBody,
-    translation_was_paused: bool,
-    rotation_was_paused: bool,
-    collider_was_disabled: bool,
+    holder: Entity,
+    holder_pose: &BodyPoseItem<'_, '_>,
+    target: HeldTarget,
+    item: FreePickableItem<'_, '_>,
 ) {
-    let inverse = holder_pose.rotation.inverse();
+    let inverse = holder_pose.rotation.0.inverse();
+    commands
+        .entity(item.entity)
+        .insert((HeldBy { holder }, target));
+    // 代理依拾取结果动态创建，须在插入 HeldAttachment 前建立反向索引。
     commands.spawn((
         Name::new("Held item collision proxy"),
         HeldCollisionProxy,
-        HeldCollider { item },
+        HeldCollider { item: item.entity },
     ));
     // 活动 ColliderOf 卸载时会迁移 BVH；先移出旧索引，避免恢复时重复注册同一碰撞实体。
-    commands.entity(item).insert(ColliderDisabled);
-    commands.entity(item).remove::<RigidBody>().insert((
-        HeldAttachment {
-            local_pose: Transform {
-                translation: inverse * (item_pose.translation - holder_pose.translation),
-                rotation: inverse * item_pose.rotation,
-                scale: item_pose.scale,
+    commands
+        .entity(item.entity)
+        .insert(ColliderDisabled)
+        .remove::<RigidBody>()
+        .insert((
+            HeldAttachment {
+                local_pose: Transform {
+                    translation: inverse * (item.pose.position.0 - holder_pose.position.0),
+                    rotation: inverse * item.pose.rotation.0,
+                    scale: item.transform.scale,
+                },
+                pending: true,
+                free_body: *item.rigid_body,
+                translation_was_paused: item.translation_paused,
+                rotation_was_paused: item.rotation_paused,
+                collider_was_disabled: item.collider_disabled,
+                blocked_seconds: 0.0,
             },
-            pending: true,
-            free_body,
-            translation_was_paused,
-            rotation_was_paused,
-            collider_was_disabled,
-            blocked_seconds: 0.0,
-        },
-        NoTranslationEasing,
-        NoRotationEasing,
-    ));
+            NoTranslationEasing,
+            NoRotationEasing,
+        ));
 }
 
 /// 持握期间只保留人物的 Dynamic，碰到箱子即对同一刚体求解，内部形状自动互不碰撞。
@@ -104,12 +111,16 @@ pub(super) fn finish_attachments(
     }
 }
 
-/// 物理使用 Position / Rotation，呈现使用 Transform；局部挂接姿态是两者共同的唯一来源。
-pub(super) fn world_pose(holder: Transform, local: Transform) -> Transform {
+/// 用持有者的位置与旋转将局部挂接姿态转为世界姿态，保留物品自己的缩放。
+pub(super) fn held_world_pose(
+    holder_position: Vec3,
+    holder_rotation: Quat,
+    local_pose: Transform,
+) -> Transform {
     Transform {
-        translation: holder.translation + holder.rotation * local.translation,
-        rotation: holder.rotation * local.rotation,
-        scale: local.scale,
+        translation: holder_position + holder_rotation * local_pose.translation,
+        rotation: holder_rotation * local_pose.rotation,
+        scale: local_pose.scale,
     }
 }
 
@@ -130,7 +141,7 @@ pub(super) fn align_attachments(
             continue;
         };
         let attachment = &mut item.attachment;
-        let target = item.grip.map_or(config.hold_offset, |grip| grip.offset);
+        let target = CarryGrip::resolve_offset(item.grip, &config);
         let offset = target - attachment.local_pose.translation;
         let angle = attachment.local_pose.rotation.angle_between(Quat::IDENTITY);
         if offset.length_squared() < ALIGN_POSITION_TOLERANCE_SQUARED_M2
@@ -146,10 +157,8 @@ pub(super) fn align_attachments(
                 (ALIGN_ANGULAR_SPEED * time.delta_secs() / angle).min(1.0),
             );
         }
-        let holder_pose =
-            Transform::from_translation(holder.position.0).with_rotation(holder.rotation.0);
-        let start = world_pose(holder_pose, attachment.local_pose);
-        let end = world_pose(holder_pose, candidate);
+        let start = held_world_pose(holder.position.0, holder.rotation.0, attachment.local_pose);
+        let end = held_world_pose(holder.position.0, holder.rotation.0, candidate);
         let excluded: Vec<_> = body_colliders.iter().collect();
         if !safety.pose_path_blocked(item.collider, start, end, &excluded) {
             attachment.local_pose = candidate;
@@ -157,16 +166,15 @@ pub(super) fn align_attachments(
         } else {
             attachment.blocked_seconds += time.delta_secs();
             if attachment.blocked_seconds >= ALIGN_BLOCKED_TIMEOUT {
-                release_item(
-                    &mut commands,
-                    item.entity,
-                    Transform::from_translation(item.pose.position.0)
+                commands.queue(ReleaseHeldItem {
+                    item: item.entity,
+                    pose: Transform::from_translation(item.pose.position.0)
                         .with_rotation(item.pose.rotation.0)
                         .with_scale(attachment.local_pose.scale),
-                    item.velocity.0,
-                    item.angular_velocity.0,
-                    "carry_alignment_blocked",
-                );
+                    linear_velocity: item.velocity.0,
+                    angular_velocity: item.angular_velocity.0,
+                    reason: "carry_alignment_blocked",
+                });
             }
         }
     }

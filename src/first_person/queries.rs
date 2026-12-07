@@ -1,8 +1,6 @@
-//! 第一人称控制、鼠标捕获与持物转向的查询数据。
+//! 第一人称控制与鼠标捕获的查询数据。
 
 use super::{CameraTarget, ControlsCamera, ControlsCharacter, GameplayContext, MouseLookState};
-use crate::item_interaction::HeldAttachment;
-use avian3d::prelude::{AngularVelocity, Collider, LinearVelocity};
 use bevy::{ecs::query::QueryData, prelude::Entity};
 use bevy_enhanced_input::prelude::ContextActivity;
 
@@ -28,13 +26,4 @@ pub(super) struct CaptureCamera {
     pub entity: Entity,
     pub target: Option<&'static CameraTarget>,
     pub state: &'static mut MouseLookState,
-}
-
-/// 持物转向时检查碰撞，受阻释放时沿用当前速度。
-#[derive(QueryData)]
-pub(super) struct HeldItemForTurn {
-    pub collider: &'static Collider,
-    pub attachment: &'static HeldAttachment,
-    pub linear_velocity: &'static LinearVelocity,
-    pub angular_velocity: &'static AngularVelocity,
 }

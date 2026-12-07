@@ -16,7 +16,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 /// 复用 Avian 的空间索引取得邻近候选，再读取真实形状完成旋转窄阶段检查。
 #[derive(SystemParam)]
-pub(crate) struct CarryRotationQuery<'w, 's> {
+pub(super) struct CarryRotationQuery<'w, 's> {
     spatial: SpatialQuery<'w, 's>,
     obstacles: Query<'w, 's, RotationObstacle, Without<ColliderDisabled>>,
 }
@@ -24,7 +24,7 @@ pub(crate) struct CarryRotationQuery<'w, 's> {
 impl CarryRotationQuery<'_, '_> {
     /// 只判断转向新引入的阻挡；无转向时不把直走产生的接触当成释放原因。
     #[cfg(test)]
-    pub(crate) fn rotation_path_blocked(
+    pub(super) fn rotation_path_blocked(
         &self,
         collider: &Collider,
         holder_origin: Vec3,
@@ -42,7 +42,7 @@ impl CarryRotationQuery<'_, '_> {
 
     /// 布尔回归与生产查询共用同一条路径，不能另设测试专用碰撞规则。
     #[cfg(test)]
-    pub(crate) fn yaw_path_blocked(
+    pub(super) fn yaw_path_blocked(
         &self,
         collider: &Collider,
         holder_origin: Vec3,
@@ -63,7 +63,7 @@ impl CarryRotationQuery<'_, '_> {
     }
 
     /// 鼠标输入保留符号与整圈长度，返回实际阻挡实体供单次释放日志记录。
-    pub(crate) fn yaw_path_blocker(
+    pub(super) fn yaw_path_blocker(
         &self,
         collider: &Collider,
         holder_origin: Vec3,
@@ -101,7 +101,7 @@ impl CarryRotationQuery<'_, '_> {
     }
 
     /// 拾取对齐按世界位置直线插值和姿态短弧插值，整段检查与实际过渡保持一致。
-    pub(crate) fn pose_path_blocked(
+    pub(super) fn pose_path_blocked(
         &self,
         collider: &Collider,
         start: Transform,
