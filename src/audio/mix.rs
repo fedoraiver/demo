@@ -13,8 +13,19 @@ pub(super) struct AudioMix {
 }
 
 impl AudioMix {
+    /// 返回可播放请求的池总线增益，供请求日志使用。混音或素材音量为零时返回 `None`。
+    pub(super) fn request_mix_gain(&self, asset_volume: f64) -> Option<f64> {
+        let gain = self.gain();
+        (gain != 0.0 && asset_volume != 0.0).then_some(gain)
+    }
+
+    /// 返回 UI 采样池的混音音量，静音时使用 Firewheel 的静音值。
+    pub(super) fn pool_volume(&self) -> Volume {
+        amplitude_volume(self.gain())
+    }
+
     /// 当前 UI 通道使用总音量和 UI 分类音量计算增益。
-    pub(super) fn gain(&self) -> f64 {
+    fn gain(&self) -> f64 {
         let volume_scale = f64::from(MAX_AUDIO_VOLUME);
         MASTER_GAIN * f64::from(self.settings.master_volume) * f64::from(self.settings.ui_volume)
             / (volume_scale * volume_scale)
@@ -66,7 +77,7 @@ pub(super) fn sync_pool_volume(
     mut pools: Query<&mut VolumeNode, With<SamplerPool<UiPool>>>,
 ) {
     // 素材倍率保留在 SamplePlayer，池总线只应用当前混音，排队与播放中声音共用。
-    let volume = amplitude_volume(mix.gain());
+    let volume = mix.pool_volume();
     for mut pool in &mut pools {
         if pool.volume != volume {
             pool.volume = volume;
