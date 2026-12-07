@@ -3,6 +3,8 @@
 use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
 
+use crate::settings::PrototypeConfig;
+
 /// 通用测试物身份；拾取能力由 Pickable 单独表达。
 #[derive(Component, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -30,6 +32,13 @@ pub struct Pickable;
 )]
 pub(crate) struct CarryGrip {
     pub offset: Vec3,
+}
+
+impl CarryGrip {
+    /// 返回物品握点的局部偏移，缺少握点时使用当前原型配置。
+    pub(super) fn resolve_offset(grip: Option<&Self>, config: &PrototypeConfig) -> Vec3 {
+        grip.map_or(config.hold_offset, |grip| grip.offset)
+    }
 }
 
 /// 物体的持有者；只由交互系统插入或移除。
@@ -60,8 +69,8 @@ pub(crate) struct HeldTarget {
 
 /// 实际碰撞形状相对组合刚体的姿态；箱实体不成为人物的 ChildOf，避免异常销毁时连带消失。
 #[derive(Component, Clone, Copy)]
-pub(crate) struct HeldAttachment {
-    pub(crate) local_pose: Transform,
+pub(super) struct HeldAttachment {
+    pub(super) local_pose: Transform,
     pub(super) pending: bool,
     pub(super) free_body: RigidBody,
     pub(super) translation_was_paused: bool,

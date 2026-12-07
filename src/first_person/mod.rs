@@ -19,7 +19,6 @@ use bevy_inspector_egui::bevy_egui::{
 use crate::{
     character::{Character, CharacterIntent},
     game_flow::{AppState, FixedGameplaySystems, PresentationSystems, gameplay_running},
-    item_interaction::{CarryRotationQuery, HoldingItems, release_item},
     settings::GameSettings,
 };
 
@@ -37,7 +36,7 @@ use actions::{
 use camera::{follow_first_person_camera, on_camera_look, sync_character_visibility};
 use capture::sync_mouse_capture;
 use facing::sync_character_facing;
-use queries::{CaptureCamera, CaptureController, ControllerTargets, HeldItemForTurn};
+use queries::{CaptureCamera, CaptureController, ControllerTargets};
 
 const EYE_HEIGHT_M: f32 = 1.65;
 const PITCH_LIMIT_DEGREES: f32 = 85.0;

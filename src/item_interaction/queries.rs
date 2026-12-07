@@ -75,6 +75,15 @@ pub(super) struct HeldItemForAlignment {
     pub angular_velocity: &'static AngularVelocity,
 }
 
+/// 持物转向时检查碰撞，受阻释放时沿用当前速度。
+#[derive(QueryData)]
+pub(super) struct HeldItemForTurn {
+    pub collider: &'static Collider,
+    pub attachment: &'static HeldAttachment,
+    pub linear_velocity: &'static LinearVelocity,
+    pub angular_velocity: &'static AngularVelocity,
+}
+
 #[derive(QueryData)]
 pub(super) struct HeldItemForRelease {
     pub entity: Entity,

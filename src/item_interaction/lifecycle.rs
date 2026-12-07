@@ -4,38 +4,70 @@ use super::{
     HeldAttachment, HeldBy, HeldCollider, HeldCollisionProxy, HeldTarget, HoldingItems,
     ItemCollider, Pickable,
     components::{CarryBaseMass, ResumeInterpolation},
-    queries::HeldItemForRelease,
+    queries::{BodyKinematicsReadOnlyItem, HeldItemForRelease},
 };
 use crate::{character::Character, physics::item_collision_layers};
 use avian3d::prelude::*;
 use bevy::{
-    ecs::relationship::{Relationship, RelationshipTarget},
+    ecs::{
+        relationship::{Relationship, RelationshipTarget},
+        system::Command,
+    },
     prelude::*,
 };
 
-/// 转向受阻与主动松手共用卸载入口，调用方提供解除前的安全世界姿态和真实速度。
-pub(crate) fn release_item(
-    commands: &mut Commands,
-    item: Entity,
-    pose: Transform,
-    linear_velocity: Vec3,
-    angular_velocity: Vec3,
-    reason: &'static str,
-) {
-    // 关系、所属刚体与双方质量必须作为同一批结构变更卸载，避免多个释放来源重复恢复。
-    commands.queue(move |world: &mut World| {
-        let Some(item_ref) = world.get_entity(item).ok() else {
+/// 将安全世界姿态和真实速度排入调用方的队列，在同步点一并卸载关系、代理和组合质量。
+pub(super) struct ReleaseHeldItem {
+    pub(super) item: Entity,
+    pub(super) pose: Transform,
+    pub(super) linear_velocity: Vec3,
+    pub(super) angular_velocity: Vec3,
+    pub(super) reason: &'static str,
+}
+
+impl ReleaseHeldItem {
+    /// 从当前物理状态取快照。转向受阻等拥有单独安全姿态的调用方可以直接指定快照。
+    pub(super) fn from_body(
+        item: Entity,
+        body: BodyKinematicsReadOnlyItem<'_, '_>,
+        reason: &'static str,
+    ) -> Self {
+        Self {
+            item,
+            pose: Transform::from_translation(body.position.0)
+                .with_rotation(body.rotation.0)
+                .with_scale(body.transform.scale),
+            linear_velocity: body.velocity.0,
+            angular_velocity: body.angular_velocity.0,
+            reason,
+        }
+    }
+}
+
+impl Command for ReleaseHeldItem {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Self {
+            item,
+            pose,
+            linear_velocity,
+            angular_velocity,
+            reason,
+        } = self;
+        let Ok(item_ref) = world.get_entity(item) else {
             return;
         };
         let attachment = item_ref.get::<HeldAttachment>().copied();
+        // 关系可能已解绑，仍须清理其挂接状态。重复命令则直接跳过。
+        if attachment.is_none() && item_ref.get::<HeldTarget>().is_none() {
+            return;
+        }
         let proxy = item_ref.get::<ItemCollider>().and_then(ItemCollider::get);
         let holder = item_ref
             .get::<HeldBy>()
             .map(Relationship::get)
             .or_else(|| proxy.and_then(|proxy| world.get::<ColliderOf>(proxy).map(|of| of.body)));
-        if attachment.is_none() && item_ref.get::<HeldTarget>().is_none() {
-            return;
-        }
         if let Some(proxy) = proxy
             && let Ok(mut proxy) = world.get_entity_mut(proxy)
         {
@@ -79,7 +111,7 @@ pub(crate) fn release_item(
         info!(target: "demo::gameplay", ?holder, ?item,
             position = ?pose.translation, velocity = ?linear_velocity, ?angular_velocity,
             before = "held", after = "free", reason, "Carryable item released");
-    });
+    }
 }
 
 /// Despawn 观察先排队停用代理，再让 Avian 的刚体卸载与 linked_spawn 清理运行。
@@ -145,17 +177,7 @@ pub(super) fn release_orphaned_items(
             Some(_) => "holder_missing",
             None => "holding_relation_removed",
         };
-        let body = item.body;
-        release_item(
-            &mut commands,
-            item.entity,
-            Transform::from_translation(body.position.0)
-                .with_rotation(body.rotation.0)
-                .with_scale(body.transform.scale),
-            body.velocity.0,
-            body.angular_velocity.0,
-            reason,
-        );
+        commands.queue(ReleaseHeldItem::from_body(item.entity, item.body, reason));
     }
 }
 
