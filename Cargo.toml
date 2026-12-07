@@ -7,7 +7,7 @@ resolver = "3"
 package = "demo"
 
 [workspace.dependencies]
-bevy = { version = "0.20.1", features = ["bevy_settings"] }
+bevy = { version = "0.20.1", default-features = false, features = ["ui", "3d", "bevy_settings"] }
 bevy_enhanced_input = "0.27.0"
 bevy_framepace = { version = "0.23.0", default-features = false }
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32"] }

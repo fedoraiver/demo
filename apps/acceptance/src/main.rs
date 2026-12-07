@@ -51,7 +51,6 @@ fn main() -> AppExit {
         DefaultPlugins
             .build()
             .disable::<LogPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
             .disable::<bevy::winit::WinitPlugin>()
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(input_window),

@@ -46,7 +46,6 @@ pub fn build_app() -> App {
         DefaultPlugins
             .build()
             .disable::<LogPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
             .set(WindowPlugin {
                 primary_window: Some(window_policy::primary_window()),
                 ..default()
