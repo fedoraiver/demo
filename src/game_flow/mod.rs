@@ -54,9 +54,9 @@ impl Plugin for GameFlowPlugin {
         #[cfg(any(feature = "inspector", feature = "acceptance-test"))]
         app.register_type::<State<AppState>>();
         app.init_state::<AppState>()
-            .add_systems(OnEnter(AppState::MainMenu), enter_main_menu)
-            .add_systems(OnEnter(AppState::Paused), pause_simulation)
-            .add_systems(OnEnter(AppState::Running), resume_simulation);
+            .add_systems(OnEnter(AppState::MainMenu), sync_simulation_clocks)
+            .add_systems(OnEnter(AppState::Paused), sync_simulation_clocks)
+            .add_systems(OnEnter(AppState::Running), sync_simulation_clocks);
     }
 }
 
@@ -94,49 +94,40 @@ pub(crate) fn configure_feature_order(app: &mut App) {
     );
 }
 
-/// 独立功能测试没有应用状态；真实游戏只在 Running 推进玩法。
+/// 仅在 Running 时允许玩法，缺少应用状态的独立测试也允许执行。
+pub(crate) fn allows_gameplay(app_state: Option<AppState>) -> bool {
+    matches!(app_state, None | Some(AppState::Running))
+}
+
+/// 为调度提供玩法运行条件。
 pub(crate) fn gameplay_running(app_state: Option<Res<State<AppState>>>) -> bool {
-    app_state.is_none_or(|state| *state.get() == AppState::Running)
+    allows_gameplay(app_state.map(|state| *state.get()))
 }
 
-fn enter_main_menu(
-    mut virtual_time: Option<ResMut<Time<Virtual>>>,
+/// 在固定循环前按已生效的应用状态同步时钟。最小 App 可以缺少时间插件。
+fn sync_simulation_clocks(
+    app_state: Res<State<AppState>>,
+    virtual_time: Option<ResMut<Time<Virtual>>>,
     physics_time: Option<ResMut<Time<Physics>>>,
 ) {
-    if let Some(time) = virtual_time.as_mut() {
-        time.unpause();
+    let state = *app_state.get();
+    if let Some(mut time) = virtual_time {
+        match state {
+            AppState::Paused => {
+                time.pause();
+                time.advance_by(Duration::ZERO);
+            }
+            AppState::MainMenu | AppState::Running => time.unpause(),
+        }
     }
-    pause_physics(physics_time);
-}
-
-fn pause_simulation(
-    mut virtual_time: Option<ResMut<Time<Virtual>>>,
-    physics_time: Option<ResMut<Time<Physics>>>,
-) {
-    if let Some(time) = virtual_time.as_mut() {
-        time.pause();
-        time.advance_by(Duration::ZERO);
-    }
-    pause_physics(physics_time);
-}
-
-fn pause_physics(mut physics_time: Option<ResMut<Time<Physics>>>) {
-    if let Some(time) = physics_time.as_mut() {
-        time.pause();
-        // Avian 仍可能读取上一非零 delta，状态入口必须立即清零。
-        time.advance_by(Duration::ZERO);
-    }
-}
-
-fn resume_simulation(
-    mut virtual_time: Option<ResMut<Time<Virtual>>>,
-    mut physics_time: Option<ResMut<Time<Physics>>>,
-) {
-    if let Some(time) = virtual_time.as_mut() {
-        time.unpause();
-    }
-    if let Some(time) = physics_time.as_mut() {
-        time.unpause();
+    if let Some(mut time) = physics_time {
+        if allows_gameplay(Some(state)) {
+            time.unpause();
+        } else {
+            time.pause();
+            // Avian 仍可能读取上一非零 delta，状态入口必须立即清零。
+            time.advance_by(Duration::ZERO);
+        }
     }
 }
 

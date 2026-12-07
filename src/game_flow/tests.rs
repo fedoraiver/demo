@@ -1,100 +1,106 @@
-use super::*;
+mod clocks {
+    use std::time::Duration;
 
-use avian3d::prelude::{Collider, LinearVelocity, Position, RigidBody};
-use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+    use avian3d::prelude::{Collider, LinearVelocity, Physics, PhysicsTime, Position, RigidBody};
+    use bevy::{prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 
-use crate::{
-    character::CharacterPlugin, item_interaction::ItemInteractionPlugin, physics::GamePhysicsPlugin,
-};
+    use super::super::{AppState, FIXED_SIMULATION_HZ, GameFlowPlugin};
+    use crate::{
+        character::CharacterPlugin, item_interaction::ItemInteractionPlugin,
+        physics::GamePhysicsPlugin,
+    };
 
-#[test]
-fn pause_freezes_actual_physics_immediately_and_resume_does_not_catch_up() {
-    // 使用真实 Avian 调度和单个几何刚体，直接检查每次 app.update 返回后的位姿。
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        TransformPlugin,
-        StatesPlugin,
-        GameFlowPlugin,
-        GamePhysicsPlugin,
-        CharacterPlugin,
-        ItemInteractionPlugin,
-    ))
-    .insert_resource(Time::<Fixed>::from_hz(60.0))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-        1.0 / 60.0,
-    )));
-    app.finish();
-    app.cleanup();
-    app.update();
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::Running);
-    app.update();
-    let body = app
-        .world_mut()
-        .spawn((
-            RigidBody::Dynamic,
-            Collider::cuboid(0.6, 0.6, 0.6),
-            LinearVelocity(Vec3::new(2.0, 0.0, 0.0)),
-            Transform::from_xyz(0.0, 10.0, 0.0),
+    #[test]
+    fn pause_freezes_actual_physics_immediately_and_resume_does_not_catch_up() {
+        // 使用真实 Avian 调度和单个几何刚体，直接检查每次 app.update 返回后的位姿。
+        let mut app = App::new();
+        let fixed_time = Time::<Fixed>::from_hz(FIXED_SIMULATION_HZ);
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            StatesPlugin,
+            GameFlowPlugin,
+            GamePhysicsPlugin,
+            CharacterPlugin,
+            ItemInteractionPlugin,
         ))
-        .id();
-    for _ in 0..3 {
+        .insert_resource(TimeUpdateStrategy::ManualDuration(fixed_time.timestep()))
+        .insert_resource(fixed_time);
+        app.finish();
+        app.cleanup();
         app.update();
-    }
-    let position = *app.world().get::<Position>(body).unwrap();
-    let velocity = *app.world().get::<LinearVelocity>(body).unwrap();
-    assert!(position.x > 0.0);
-    assert!(velocity.y < 0.0);
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::Paused);
-    for _ in 0..12 {
+        // 初始主菜单在渲染帧间推进虚拟时间，物理从启动时就暂停。
+        assert!(app.world().resource::<Time<Physics>>().is_paused());
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Running);
         app.update();
-        assert_eq!(*app.world().get::<Position>(body).unwrap(), position);
-        assert_eq!(*app.world().get::<LinearVelocity>(body).unwrap(), velocity);
-        assert_eq!(
-            app.world().resource::<Time<Physics>>().delta(),
-            Duration::ZERO
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::cuboid(0.6, 0.6, 0.6),
+                LinearVelocity(Vec3::new(2.0, 0.0, 0.0)),
+                Transform::from_xyz(0.0, 10.0, 0.0),
+            ))
+            .id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let position = *app.world().get::<Position>(body).unwrap();
+        let velocity = *app.world().get::<LinearVelocity>(body).unwrap();
+        assert!(position.x > 0.0);
+        assert!(velocity.y < 0.0);
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Paused);
+        for _ in 0..12 {
+            app.update();
+            assert_eq!(*app.world().get::<Position>(body).unwrap(), position);
+            assert_eq!(*app.world().get::<LinearVelocity>(body).unwrap(), velocity);
+            assert_eq!(
+                app.world().resource::<Time<Physics>>().delta(),
+                Duration::ZERO
+            );
+            assert_eq!(
+                app.world().resource::<Time<Virtual>>().delta(),
+                Duration::ZERO
+            );
+        }
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Running);
+        app.update();
+        app.update();
+        let resumed = app.world().get::<Position>(body).unwrap();
+        assert!(resumed.x > position.x);
+        assert!(
+            resumed.x - position.x < 0.08,
+            "resume must not integrate paused wall time"
         );
-        assert_eq!(
-            app.world().resource::<Time<Virtual>>().delta(),
-            Duration::ZERO
-        );
-    }
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::Running);
-    app.update();
-    app.update();
-    let resumed = app.world().get::<Position>(body).unwrap();
-    assert!(resumed.x > position.x);
-    assert!(
-        resumed.x - position.x < 0.08,
-        "resume must not integrate paused wall time"
-    );
 
-    // 返回菜单重新推进虚拟时钟，但遗留测试刚体也不能继续模拟。
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::Paused);
-    app.update();
-    let position = *app.world().get::<Position>(body).unwrap();
-    app.world_mut()
-        .resource_mut::<NextState<AppState>>()
-        .set(AppState::MainMenu);
-    app.update();
-    let menu_started = app.world().resource::<Time<Virtual>>().elapsed();
-    for _ in 0..3 {
+        // 返回菜单重新推进虚拟时钟，但遗留测试刚体也不能继续模拟。
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Paused);
         app.update();
-        assert_eq!(*app.world().get::<Position>(body).unwrap(), position);
-        assert_eq!(
-            app.world().resource::<Time<Physics>>().delta(),
-            Duration::ZERO
-        );
+        let position = *app.world().get::<Position>(body).unwrap();
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::MainMenu);
+        app.update();
+        let menu_started = app.world().resource::<Time<Virtual>>().elapsed();
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(*app.world().get::<Position>(body).unwrap(), position);
+            assert_eq!(
+                app.world().resource::<Time<Physics>>().delta(),
+                Duration::ZERO
+            );
+        }
+        assert!(app.world().resource::<Time<Virtual>>().elapsed() > menu_started);
     }
-    assert!(app.world().resource::<Time<Virtual>>().elapsed() > menu_started);
 }
 
 #[cfg(feature = "acceptance-test")]
