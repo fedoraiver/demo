@@ -25,9 +25,12 @@ impl Plugin for InspectorPlugin {
         app.add_plugins((
             EguiPlugin::default(),
             WorldInspectorPlugin::new().run_if(gameplay_running),
-        ))
-        .add_observer(attach_to_ui_camera)
-        .add_systems(Startup, log_world_inspector);
+        ));
+        app.world_mut().spawn((
+            Name::new("Attach inspector to default UI camera"),
+            Observer::new(attach_to_ui_camera),
+        ));
+        app.add_systems(Startup, log_world_inspector);
     }
 }
 
