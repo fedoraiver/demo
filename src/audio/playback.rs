@@ -21,11 +21,10 @@ pub(super) struct Voice {
     pub(super) cue: SoundCue,
 }
 
-/// 集中维护声音句柄与播放状态，记录每种事件最近一次获准播放的时间。
+/// 启动时建立的声音索引，由播放系统只读查询。
 #[derive(Resource, Default)]
 pub(super) struct SoundBank {
     pub(super) sounds: HashMap<SoundCue, LoadedSound>,
-    pub(super) last_played: HashMap<SoundCue, f64>,
 }
 
 pub(super) fn spawn_ui_pool(mut commands: Commands) {
@@ -34,7 +33,7 @@ pub(super) fn spawn_ui_pool(mut commands: Commands) {
         .spawn_scene(bsn! {
             #UiAudioPool
             // 保留逐帧即时混音，极低的合法音量不被后端默认阈值额外静音。
-            VolumeNode { volume: {amplitude_volume(MASTER_GAIN)}, smooth_seconds: 0.0, min_gain: 0.0 }
+            VolumeNode { volume: {AudioMix::default().pool_volume()}, smooth_seconds: 0.0, min_gain: 0.0 }
         })
         .insert((SamplerPool(UiPool), PoolSize(MAX_VOICES..=MAX_VOICES)));
 }
@@ -49,16 +48,14 @@ pub(super) fn preload_sounds(server: Res<AssetServer>, mut bank: ResMut<SoundBan
     };
     for asset in manifest.assets {
         let handle = server.load::<AudioSample>(asset.path.clone());
-        for cue in SoundCue::ALL {
-            if asset.event_ids.iter().any(|id| id == cue.id()) {
-                bank.sounds.insert(
-                    cue,
-                    LoadedSound {
-                        handle: handle.clone(),
-                        policy: asset.playback.clone(),
-                    },
-                );
-            }
+        for cue in asset.cues() {
+            bank.sounds.insert(
+                cue,
+                LoadedSound {
+                    handle: handle.clone(),
+                    policy: asset.playback.clone(),
+                },
+            );
         }
         info!(target: "demo::audio", asset_id = %asset.id, path = %asset.path, reason = "startup_preload", "Audio asset requested");
     }
@@ -71,35 +68,39 @@ pub(super) fn preload_sounds(server: Res<AssetServer>, mut bank: ResMut<SoundBan
     );
 }
 
-pub(super) fn log_load_failures(mut failures: MessageReader<AssetLoadFailedEvent<AudioSample>>) {
+pub(super) fn log_load_failures(
+    mut failures: PopulatedMessageReader<AssetLoadFailedEvent<AudioSample>>,
+) {
     for failure in failures.read() {
         error!(target: "demo::audio", operation = "load_audio", path = %failure.path, error = %failure.error, "Audio asset failed to load");
     }
 }
 
-/// 排队也算并发，同帧延迟生成的实体由局部计数纳入限额。
-pub(super) fn allow_request(
+/// 同时检查池容量、单事件限额和真实时间冷却。
+fn can_queue_voice(
     policy: &PlaybackPolicy,
-    now: f64,
-    last: Option<f64>,
+    now_seconds: f64,
+    last_played_seconds: Option<f64>,
     same_cue: usize,
     total: usize,
 ) -> bool {
     total < MAX_VOICES
         && same_cue < policy.max_instances
-        && last.is_none_or(|last| now - last >= policy.cooldown_seconds)
+        && last_played_seconds.is_none_or(|last| now_seconds - last >= policy.cooldown_seconds)
 }
 
 pub(super) fn play_requests(
-    mut requests: MessageReader<SoundRequest>,
-    // 冷却使用真实时间，保证暂停期间的界面反馈仍可触发。
+    mut requests: PopulatedMessageReader<SoundRequest>,
+    // 只由此系统维护各事件最近获准排队的时间，菜单切换和暂停时继续使用真实时间。
+    mut last_played: Local<HashMap<SoundCue, f64>>,
     time: Res<Time<Real>>,
     sources: Res<Assets<AudioSample>>,
     voices: Query<&Voice>,
     mut commands: Commands,
     mix: Res<AudioMix>,
-    mut bank: ResMut<SoundBank>,
+    bank: Res<SoundBank>,
 ) {
+    let now = time.elapsed_secs_f64();
     let mut total = 0;
     let mut counts = HashMap::new();
     for voice in &voices {
@@ -110,20 +111,18 @@ pub(super) fn play_requests(
         let Some(sound) = bank.sounds.get(&request.cue) else {
             continue;
         };
-        let gain = mix.gain();
-        if gain == 0.0 || sound.policy.volume == 0.0 {
+        let Some(gain) = mix.request_mix_gain(sound.policy.volume) else {
             // 静音请求立即消费，恢复音量时不能补播旧交互，也不占冷却或并发。
             debug!(target: "demo::audio", event = request.cue.id(), source = ?request.source,
                 reason = "muted", "Audio cue skipped");
             continue;
-        }
-        let now = time.elapsed_secs_f64();
+        };
         let same_cue = counts.get(&request.cue).copied().unwrap_or(0);
         if !sources.contains(sound.handle.id())
-            || !allow_request(
+            || !can_queue_voice(
                 &sound.policy,
                 now,
-                bank.last_played.get(&request.cue).copied(),
+                last_played.get(&request.cue).copied(),
                 same_cue,
                 total,
             )
@@ -142,9 +141,10 @@ pub(super) fn play_requests(
                 voice
             })
             .insert(player);
+        // 声音实体尚未写入 World，同帧后续请求也要计入这次排队占用的名额和冷却。
         total += 1;
         *counts.entry(request.cue).or_insert(0) += 1;
-        bank.last_played.insert(request.cue, now);
+        last_played.insert(request.cue, now);
         info!(target: "demo::audio", event = request.cue.id(), source = ?request.source, gain,
             reason = "accepted_sound_request", "Audio cue queued");
     }
