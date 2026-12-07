@@ -4,12 +4,14 @@ use super::{navigation::MenuContext, sensitivity::SensitivityEditorReadOnly, *};
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
-    settings::{GameSettings, SettingsDraft},
+    settings::{
+        DraftValidationError, GameSettings, SettingsDraft, adjust_draft, apply_draft,
+        normalize_draft_sensitivity, set_draft_sensitivity_multiplier, set_draft_volume,
+    },
 };
 use bevy::{
     input_focus::{FocusCause, InputFocus},
     prelude::*,
-    settings::SaveSettingsSync,
 };
 use bevy_enhanced_input::prelude::EnhancedInputSystems;
 
@@ -139,7 +141,7 @@ fn handle_requests(
                     editor.input.was_focused || input_focus.get() == Some(editor.entity)
                 })
             {
-                draft.normalize_sensitivity();
+                normalize_draft_sensitivity(&mut draft);
             }
             menu.tab = tab;
             menu.status = None;
@@ -152,7 +154,7 @@ fn handle_requests(
         }
         UiAction::Adjust(key, direction) if menu.page == MenuPage::Settings => {
             let before = draft.clone();
-            draft.adjust(key, direction);
+            adjust_draft(&mut draft, key, direction);
             if before == *draft {
                 return;
             }
@@ -179,7 +181,7 @@ fn handle_requests(
             {
                 return;
             }
-            if !draft.normalize_sensitivity() {
+            if !normalize_draft_sensitivity(&mut draft) {
                 menu.status = Some(super::sensitivity::INPUT_ERROR.into());
                 return;
             }
@@ -189,7 +191,8 @@ fn handle_requests(
             if menu.page == MenuPage::Settings && menu.tab == SettingsTab::Controls =>
         {
             sensitivity_slider_edit.get_or_insert_with(|| draft.mouse_sensitivity_text.clone());
-            if draft.set_sensitivity_multiplier(
+            if set_draft_sensitivity_multiplier(
+                &mut draft,
                 f32::from(step) / f32::from(crate::settings::MOUSE_SENSITIVITY_STEPS_PER_UNIT),
             ) {
                 menu.status = None;
@@ -228,7 +231,7 @@ fn handle_requests(
             {
                 *volume_edit = Some((key, previous));
             }
-            if draft.set_volume(key, value) {
+            if set_draft_volume(&mut draft, key, value) {
                 menu.status = None;
             }
             if !finished_volume {
@@ -273,27 +276,15 @@ fn handle_requests(
                 .iter()
                 .any(|editor| editor.input.was_focused || input_focus.get() == Some(editor.entity))
             {
-                draft.normalize_sensitivity();
+                normalize_draft_sensitivity(&mut draft);
             }
-            match draft.to_settings() {
-                Ok(updated) => {
-                    info!(target: "demo::settings",
-                        max_fps_before = settings.max_fps.get(), max_fps_after = updated.max_fps.get(),
-                        sensitivity_before = settings.camera.mouse_sensitivity, sensitivity_after = updated.camera.mouse_sensitivity,
-                        invert_y_before = settings.camera.invert_y, invert_y_after = updated.camera.invert_y,
-                        master_volume_before = settings.audio.master_volume, master_volume_after = updated.audio.master_volume,
-                        ui_volume_before = settings.audio.ui_volume, ui_volume_after = updated.audio.ui_volume,
-                        reason = "settings_apply", "Game settings applied");
-                    *settings = updated;
-                    commands.queue(SaveSettingsSync::Always);
-                    menu.status = Some("Settings applied.".into());
+            match apply_draft(&draft, settings.reborrow(), &mut commands) {
+                Ok(()) => menu.status = Some("Settings applied.".into()),
+                Err(DraftValidationError::SensitivityText) => {
+                    menu.status = Some(super::sensitivity::INPUT_ERROR.into());
+                    return;
                 }
                 Err(error) => {
-                    warn!(target: "demo::settings", %error, reason = "invalid_settings_input", "Settings input validation failed");
-                    if draft.sensitivity_multiplier().is_none() {
-                        menu.status = Some(super::sensitivity::INPUT_ERROR.into());
-                        return;
-                    }
                     menu.status = Some(format!("Could not apply settings. {error}"));
                     cue = SoundCue::MenuCancel;
                 }

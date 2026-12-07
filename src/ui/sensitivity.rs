@@ -1,7 +1,10 @@
 //! 灵敏度数值的原生数字输入与失焦提交；滑条复用设置公共捕获路径。
 
 use super::{slider::slider_control, theme::*, widgets::*, *};
-use crate::settings::{DEFAULT_MOUSE_SENSITIVITY_UNITS, MAX_MOUSE_SENSITIVITY_MULTIPLIER};
+use crate::settings::{
+    DEFAULT_MOUSE_SENSITIVITY_UNITS, MAX_MOUSE_SENSITIVITY_MULTIPLIER, normalize_draft_sensitivity,
+    set_draft_sensitivity_text,
+};
 use bevy::{
     clipboard::Clipboard,
     text::{FontCx, LayoutCx},
@@ -129,7 +132,7 @@ fn on_text_change(
 ) {
     if let Ok(text) = inputs.get(event.event_target()) {
         let value = text.value().to_string();
-        if value != draft.mouse_sensitivity_text && draft.set_sensitivity_text(value) {
+        if value != draft.mouse_sensitivity_text && set_draft_sensitivity_text(&mut draft, value) {
             menu.status = None;
         }
     }
@@ -159,7 +162,7 @@ pub(super) fn apply_pending_input(
         let before = text.value().to_string();
         text.apply_pending_edits(fonts, &mut layout.0, clipboard, &|_| true);
         let value = text.value().to_string();
-        if value != before && draft.set_sensitivity_text(value) {
+        if value != before && set_draft_sensitivity_text(&mut draft, value) {
             menu.status = None;
         }
     }
@@ -210,7 +213,7 @@ pub(super) fn normalize_blurred_text(
             if editor.text.is_composing() || editor.text.pending_paste.is_some() {
                 continue;
             }
-            if draft.normalize_sensitivity() {
+            if normalize_draft_sensitivity(&mut draft) {
                 replace_text(&mut editor.text, &draft.mouse_sensitivity_text);
             } else {
                 menu.status = Some(INPUT_ERROR.into());

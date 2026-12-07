@@ -26,6 +26,13 @@ pub struct PrototypeConfig {
     pub item_mass: f32,
 }
 
+impl PrototypeConfig {
+    /// 返回网格和碰撞体共同使用的方块边长（米）。
+    pub(crate) fn item_cube_edge_length(&self) -> f32 {
+        self.item_half_height * 2.0
+    }
+}
+
 impl Default for PrototypeConfig {
     fn default() -> Self {
         Self {
