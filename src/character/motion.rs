@@ -9,10 +9,10 @@ use super::{
 };
 use crate::settings::PrototypeConfig;
 
-const GROUND_PROBE_RADIUS_RATIO: f32 = 0.8;
-const GROUND_PROBE_DISTANCE_M: f32 = 0.12;
+pub(super) const GROUND_PROBE_RADIUS_RATIO: f32 = 0.8;
+pub(super) const GROUND_PROBE_DISTANCE_M: f32 = 0.12;
 const GROUND_PROBE_MAX_RISING_SPEED_MPS: f32 = 0.5;
-const GROUND_SUPPORT_MIN_NORMAL_Y: f32 = 0.65;
+pub(super) const GROUND_SUPPORT_MIN_NORMAL_Y: f32 = 0.65;
 const VELOCITY_LOG_SAMPLE_INTERVAL_SECONDS: f64 = 0.5;
 
 /// 脚底附近的小球向下探测支撑面；墙面法线和上升中的角色不能算接地。
@@ -23,53 +23,58 @@ pub(super) fn update_grounded(
     mut characters: Query<GroundedCharacter, With<Character>>,
 ) {
     let probe = Collider::sphere(config.character_radius * GROUND_PROBE_RADIUS_RATIO);
+    let probe_offset = Vec3::Y * config.character_radius;
+    let cast_config = ShapeCastConfig::from_max_distance(GROUND_PROBE_DISTANCE_M);
     for mut character in &mut characters {
-        let filter = SpatialQueryFilter::from_excluded_entities([character.entity]);
-        let character_layers = character.layers.copied().unwrap_or_default();
+        let vertical_velocity = character.velocity.y;
         let mut grounded = false;
-        if character.velocity.y <= GROUND_PROBE_MAX_RISING_SPEED_MPS {
-            // 空间查询只按目标所属层过滤；支撑还必须满足双方碰撞掩码并排除持握物和传感器。
-            // 遍历所有命中，避免最近的侧墙挡住稍远的有效地面。
+        if vertical_velocity <= GROUND_PROBE_MAX_RISING_SPEED_MPS {
+            let filter = SpatialQueryFilter::from_excluded_entities([character.entity]);
+            let character_layers = character.layers.copied().unwrap_or_default();
+            // 继续检查命中，直到找到同时满足法线、持握身份和双方碰撞层约束的支撑面。
             spatial_query.shape_hits_callback(
                 &probe,
-                character.position.0 + Vec3::Y * config.character_radius,
+                character.position.0 + probe_offset,
                 Quat::IDENTITY,
                 Dir3::NEG_Y,
-                &ShapeCastConfig::from_max_distance(GROUND_PROBE_DISTANCE_M),
+                &cast_config,
                 &filter,
                 |hit| {
-                    if let Ok(support) = colliders.get(hit.entity) {
-                        // 手持的实际碰撞代理没有 HeldBy，不能被脚底探测误判为外部支撑。
-                        grounded |= !support.held
-                            && !support.held_proxy
-                            && !support.sensor
-                            && character_layers
-                                .interacts_with(support.layers.copied().unwrap_or_default())
-                            && hit.normal1.y >= GROUND_SUPPORT_MIN_NORMAL_Y;
-                    }
+                    // Avian 逐棵碰撞树遍历，退出当前树后仍须保留已经找到的支撑。
+                    grounded |= hit.normal1.y >= GROUND_SUPPORT_MIN_NORMAL_Y
+                        && colliders.get(hit.entity).is_ok_and(|support| {
+                            // 持物的实际碰撞代理没有 HeldBy，须单独排除。
+                            !support.held
+                                && !support.held_proxy
+                                && !support.sensor
+                                && character_layers
+                                    .interacts_with(support.layers.copied().unwrap_or_default())
+                        });
                     !grounded
                 },
             );
         }
-        if grounded != character.motion.grounded {
+        let was_grounded = character.motion.grounded;
+        if grounded == was_grounded {
+            continue;
+        }
+        info!(target: "demo::gameplay",
+            entity = ?character.entity,
+            before = was_grounded,
+            after = grounded,
+            vertical_velocity,
+            reason = "support_probe",
+            "Character grounded state changed"
+        );
+        if grounded {
             info!(target: "demo::gameplay",
                 entity = ?character.entity,
-                before = character.motion.grounded,
-                after = grounded,
-                vertical_velocity = character.velocity.y,
-                reason = "support_probe",
-                "Character grounded state changed"
+                landing_velocity = vertical_velocity,
+                reason = "ground_contact",
+                "Character landed"
             );
-            if grounded {
-                info!(target: "demo::gameplay",
-                    entity = ?character.entity,
-                    landing_velocity = character.velocity.y,
-                    reason = "ground_contact",
-                    "Character landed"
-                );
-            }
-            character.motion.grounded = grounded;
         }
+        character.motion.grounded = grounded;
     }
 }
 
@@ -79,24 +84,22 @@ pub(super) fn move_characters(
     config: Res<PrototypeConfig>,
     mut characters: Query<MovingCharacter, With<Character>>,
 ) {
+    let delta_secs = time.delta_secs();
     for mut character in &mut characters {
         let axes = character.intent.movement.clamp_length_max(1.0);
         // 空中松键保留惯性，地面松键使用较快的主动刹车。
-        if !character.motion.grounded && axes == Vec2::ZERO {
-            continue;
-        }
-        let limit = if !character.motion.grounded {
-            config.air_acceleration
-        } else if axes == Vec2::ZERO {
-            config.braking_acceleration
-        } else {
-            config.acceleration
+        let has_input = axes != Vec2::ZERO;
+        let limit = match (character.motion.grounded, has_input) {
+            (true, true) => config.acceleration,
+            (true, false) => config.braking_acceleration,
+            (false, true) => config.air_acceleration,
+            (false, false) => continue,
         };
         let target =
             character.transform.rotation * Vec3::new(axes.x, 0.0, -axes.y) * config.move_speed;
         let velocity = character.forces.linear_velocity();
         let horizontal = Vec3::new(velocity.x, 0.0, velocity.z);
-        let acceleration = ((target - horizontal) / time.delta_secs()).clamp_length_max(limit);
+        let acceleration = ((target - horizontal) / delta_secs).clamp_length_max(limit);
         character.forces.apply_linear_acceleration(acceleration);
     }
 }
@@ -107,9 +110,10 @@ pub(super) fn jump_characters(
     mut characters: Query<JumpingCharacter, With<Character>>,
 ) {
     for mut character in &mut characters {
-        if !std::mem::take(&mut character.intent.jump_pending) {
+        if !character.intent.jump_pending {
             continue;
         }
+        character.intent.jump_pending = false;
         if character.motion.grounded {
             let speed_before = character.forces.linear_velocity().y;
             character.forces.apply_linear_impulse(
