@@ -12,11 +12,11 @@ use bevy::{log::LogPlugin, prelude::*};
 pub use lifecycle::SessionLogGuard;
 #[cfg(any(feature = "inspector", feature = "acceptance-test"))]
 pub(crate) use lifecycle::SessionLogInfo;
-use lifecycle::{ConsoleWriter, SessionWriter, console_layer, create_session_file, file_layer};
+use lifecycle::{ConsoleWriter, SessionFile, console_layer, create_session_file, file_layer};
 
 /// 提前准备可失败的文件与线程；插件构建后，守卫仍由主入口持有到退出刷新完成。
 pub struct SessionLogPlugin {
-    writer: SessionWriter,
+    file: SessionFile,
     console: ConsoleWriter,
     session_id: uuid::Uuid,
 }
@@ -26,7 +26,7 @@ impl SessionLogPlugin {
     pub fn prepare() -> io::Result<(Self, SessionLogGuard)> {
         let guard = create_session_file(Path::new("logs"))?;
         let plugin = Self {
-            writer: guard.writer.clone(),
+            file: guard.file.clone(),
             console: guard.console.clone(),
             session_id: guard.session_id,
         };
@@ -39,17 +39,17 @@ impl Plugin for SessionLogPlugin {
         #[cfg(any(feature = "inspector", feature = "acceptance-test"))]
         app.insert_resource(SessionLogInfo {
             id: self.session_id.to_string(),
-            path: self.writer.path.display().to_string(),
+            path: self.file.path.display().to_string(),
         });
-        app.insert_resource(self.writer.clone());
+        app.insert_resource(self.file.clone());
         app.insert_resource(self.console.clone());
         // hook 必须先于 LogPlugin，覆盖其后所有引擎和功能插件的初始化异常。
-        lifecycle::install_panic_hook(self.writer.clone(), self.session_id);
+        lifecycle::install_panic_hook(self.file.clone(), self.session_id);
         app.add_plugins(LogPlugin {
             custom_layer: file_layer,
             fmt_layer: console_layer,
             ..default()
         });
-        lifecycle::log_session_start(&self.writer, self.session_id);
+        lifecycle::log_session_start(&self.file, self.session_id);
     }
 }

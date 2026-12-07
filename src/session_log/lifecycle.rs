@@ -3,7 +3,7 @@
 use std::{
     cell::Cell,
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -16,14 +16,14 @@ use bevy::{
     ecs::resource::Resource,
     log::{BoxedFmtLayer, BoxedLayer, error, info, tracing_subscriber},
 };
-use tracing_subscriber::{fmt::MakeWriter, prelude::*};
+use tracing_subscriber::prelude::*;
 use uuid::Uuid;
 
-use super::output::{Barrier, IN_LOG_WORKER, LogWorker, QueuedWriter};
+use super::output::{IN_LOG_WORKER, LogWorker, QueuedWriter};
 
 /// 保留会话文件到应用退出，并负责退出时刷新日志。
 pub struct SessionLogGuard {
-    pub(super) writer: SessionWriter,
+    pub(super) file: SessionFile,
     pub(super) console: ConsoleWriter,
     pub(super) file_worker: LogWorker,
     pub(super) console_worker: LogWorker,
@@ -44,14 +44,14 @@ pub(crate) struct SessionLogInfo {
 /// 插件必须已暂存写入器；写入器已被取走时 panic。
 pub(super) fn file_layer(app: &mut App) -> Option<BoxedLayer> {
     // 写入器只在插件构建时传递，随后由日志 layer 持有，不占用玩法资源。
-    let writer = app
+    let file = app
         .world_mut()
-        .remove_resource::<SessionWriter>()
+        .remove_resource::<SessionFile>()
         .expect("Session log must be prepared before adding LogPlugin");
     Some(
         tracing_subscriber::fmt::layer()
             .with_ansi(false)
-            .with_writer(writer)
+            .with_writer(file.output)
             // 格式层不得绕过队列同步回退 stderr；写入错误由退出/关闭屏障反馈。
             .log_internal_errors(false)
             .boxed(),
@@ -60,14 +60,14 @@ pub(super) fn file_layer(app: &mut App) -> Option<BoxedLayer> {
 
 /// 覆盖 Bevy 默认的同步 stderr 格式层，格式与过滤保持不变。
 pub(super) fn console_layer(app: &mut App) -> Option<BoxedFmtLayer> {
-    let writer = app
+    let console = app
         .world_mut()
         .remove_resource::<ConsoleWriter>()
         .expect("Session log must be prepared before adding LogPlugin");
     // 返回 Some 才会覆盖默认 stderr；None 会使 Bevy 恢复同步控制台输出。
     Some(Box::new(
         tracing_subscriber::fmt::layer()
-            .with_writer(writer)
+            .with_writer(console.output)
             // 控制台故障也不能阻塞普通日志或 panic 的文件同步。
             .log_internal_errors(false),
     ))
@@ -95,8 +95,9 @@ impl SessionLogGuard {
                 "Session exited with an error"
             ),
         }
-        let file = self.writer.flush_file();
-        let console = self.console.writer.flush_output();
+        // 文件失败时仍刷新控制台，并优先返回文件错误。
+        let file = self.file.output.flush_output();
+        let console = self.console.output.flush_output();
         file.and(console)
     }
 }
@@ -105,7 +106,7 @@ impl Drop for SessionLogGuard {
     fn drop(&mut self) {
         // 全局日志 layer 仍持有 sender，必须显式停止线程，不能依赖 sender 的析构。
         if let Err(err) = self.file_worker.shutdown() {
-            eprintln!("Failed to close log {}: {err}", self.writer.path.display());
+            eprintln!("Failed to close log {}: {err}", self.file.path.display());
         }
         if let Err(err) = self.console_worker.shutdown() {
             eprintln!("Failed to close console logging: {err}");
@@ -151,12 +152,12 @@ pub(super) fn create_session_file(directory: &Path) -> io::Result<SessionLogGuar
         "demo-log-console",
     )?;
     Ok(SessionLogGuard {
-        writer: SessionWriter {
+        file: SessionFile {
             output: file_worker.writer.clone(),
             path: Arc::new(path),
         },
         console: ConsoleWriter {
-            writer: console_worker.writer.clone(),
+            output: console_worker.writer.clone(),
         },
         file_worker,
         console_worker,
@@ -164,55 +165,20 @@ pub(super) fn create_session_file(directory: &Path) -> io::Result<SessionLogGuar
     })
 }
 
+/// 文件队列和供会话诊断使用的路径。
 #[derive(Clone, Resource)]
-pub(super) struct SessionWriter {
+pub(super) struct SessionFile {
     pub(super) output: QueuedWriter,
     pub(super) path: Arc<PathBuf>,
-}
-
-impl SessionWriter {
-    pub(super) fn flush_file(&self) -> io::Result<()> {
-        self.output.flush_output()
-    }
-
-    pub(super) fn sync(&self) -> io::Result<()> {
-        self.output.barrier(Barrier::Sync)
-    }
 }
 
 /// 控制台格式层使用的队列写入器，日志生产者不直接等待 stderr。
 #[derive(Clone, Resource)]
 pub(super) struct ConsoleWriter {
-    pub(super) writer: QueuedWriter,
+    pub(super) output: QueuedWriter,
 }
 
-impl<'a> MakeWriter<'a> for ConsoleWriter {
-    type Writer = QueuedWriter;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.writer.clone()
-    }
-}
-
-impl<'a> MakeWriter<'a> for SessionWriter {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-impl Write for SessionWriter {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.output.write(buffer)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.flush_file()
-    }
-}
-
-pub(super) fn install_panic_hook(panic_writer: SessionWriter, session_id: Uuid) {
+pub(super) fn install_panic_hook(file: SessionFile, session_id: Uuid) {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
         // 工作线程异常由其 catch_unwind 保存并在写入/刷新时反馈，不能等待自己排空。
@@ -222,24 +188,24 @@ pub(super) fn install_panic_hook(panic_writer: SessionWriter, session_id: Uuid) 
         error!(
             target: "demo::session_log",
             %session_id,
-            path = %panic_writer.path.display(),
+            path = %file.path.display(),
             error = %panic_info,
             "Session panicked"
         );
         // 优先排空文件队列并 sync_data；控制台阻塞不能影响异常上下文落盘。
-        if let Err(err) = panic_writer.sync() {
-            eprintln!("Failed to sync log {}: {err}", panic_writer.path.display());
+        if let Err(err) = file.output.sync_output() {
+            eprintln!("Failed to sync log {}: {err}", file.path.display());
         }
         previous_hook(panic_info);
     }));
 }
 
 /// 在 `LogPlugin` 初始化后写入会话开始信息。
-pub(super) fn log_session_start(writer: &SessionWriter, session_id: Uuid) {
+pub(super) fn log_session_start(file: &SessionFile, session_id: Uuid) {
     info!(
         target: "demo::session_log",
         session_id = %session_id,
-        path = %writer.path.display(),
+        path = %file.path.display(),
         version = env!("CARGO_PKG_VERSION"),
         state_before = "not_started",
         state_after = "initializing",
