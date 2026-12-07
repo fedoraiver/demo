@@ -3,6 +3,9 @@
 use super::*;
 use crate::item_interaction::HeldItemTurn;
 
+const TURN_INPUT_TOLERANCE_RADIANS: f32 = 0.000001;
+const FACING_QUATERNION_COMPONENT_TOLERANCE: f32 = 0.000001;
+
 /// 在固定模拟前及逐帧持握目标同步前设置水平朝向，站立、横移和后退时也跟随视角。
 pub(super) fn sync_character_facing(
     mut commands: Commands,
@@ -25,7 +28,11 @@ pub(super) fn sync_character_facing(
         };
         let rotation = Quat::from_rotation_y(view.yaw);
         let input_turn = std::mem::take(&mut view.pending_yaw_delta);
-        if input_turn.abs() > 0.000001 || !transform.rotation.abs_diff_eq(rotation, 0.000001) {
+        if input_turn.abs() > TURN_INPUT_TOLERANCE_RADIANS
+            || !transform
+                .rotation
+                .abs_diff_eq(rotation, FACING_QUATERNION_COMPONENT_TOLERANCE)
+        {
             let turn = if input_turn != 0.0 {
                 input_turn
             } else {

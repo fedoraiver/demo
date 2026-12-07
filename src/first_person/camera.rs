@@ -1,6 +1,7 @@
 //! 观察角度、镜头跟随与人物可见性。
 
 use super::*;
+use bevy::ecs::relationship::RelationshipTarget;
 
 const LOOK_LOG_SAMPLE_INTERVAL_SECONDS: f64 = 0.5;
 
@@ -32,7 +33,7 @@ pub(super) fn on_camera_look(
     } else {
         delta.y
     };
-    view.apply_vertical_look(vertical);
+    view.pitch = view.pitch_after_look(vertical);
     // 连续角度只采样调试日志，捕获和失效状态仍逐次记录。
     if time.elapsed_secs_f64() >= *next_log_at {
         debug!(target: "demo::camera", camera = ?controlled.camera, character = ?target.character,
@@ -57,19 +58,22 @@ pub(super) fn follow_first_person_camera(
 
 /// 第一人称只隐藏自身视觉子树，保留业务根与独立物品。
 pub(super) fn sync_character_visibility(
-    controllers: Query<ControllerTargets, With<GameplayContext>>,
+    character_controllers: Query<&CharacterControllers, With<Character>>,
+    controllers: Query<&ControlsCamera, With<GameplayContext>>,
     cameras: Query<&CameraTarget, With<FirstPersonCamera>>,
-    characters: Query<(), With<Character>>,
     mut visuals: Query<(Entity, &ChildOf, &mut Visibility), With<CharacterVisual>>,
 ) {
     for (visual, parent, mut visibility) in &mut visuals {
         let character = parent.parent();
-        let hide_visual = controllers.iter().any(|controller| {
-            characters.contains(character)
-                && controller.character.character == character
-                && cameras
-                    .get(controller.camera.camera)
-                    .is_ok_and(|target| target.character == character)
+        let hide_visual = character_controllers.get(character).is_ok_and(|links| {
+            links
+                .iter()
+                .filter_map(|controller| controllers.get(controller).ok())
+                .any(|controlled| {
+                    cameras
+                        .get(controlled.camera)
+                        .is_ok_and(|target| target.character == character)
+                })
         });
         let after = if hide_visual {
             Visibility::Hidden

@@ -1,6 +1,7 @@
 //! 玩家动作、设备绑定与角色意图路由。
 
 use super::*;
+use bevy::ecs::system::SystemParam;
 use bevy_enhanced_input::prelude::{Cancel, Press, *};
 
 /// 控制者的步行输入上下文；角色实体不直接持有设备绑定。
@@ -85,89 +86,72 @@ pub(super) fn keyboard_context() -> impl Scene {
     }
 }
 
-/// 按事件所属的上下文查找角色，避免把一个玩家的动作写给其他角色。
+/// 只在动作上下文仍指向有效角色时提供该角色的输入意图。
+/// 即使玩法输入刚停用，完成和取消动作也需要清理角色意图。
+#[derive(SystemParam)]
+pub(super) struct ControlledCharacterIntents<'w, 's> {
+    controllers: Query<'w, 's, &'static ControlsCharacter, With<GameplayContext>>,
+    characters: Query<'w, 's, &'static mut CharacterIntent, With<Character>>,
+}
+
+impl ControlledCharacterIntents<'_, '_> {
+    fn intent_for(&mut self, controller: Entity) -> Option<(Entity, Mut<'_, CharacterIntent>)> {
+        let character = self.controllers.get(controller).ok()?.character;
+        let intent = self.characters.get_mut(character).ok()?;
+        Some((character, intent))
+    }
+
+    /// 连续触发的移动动作仅在移动轴变化时写入并记录日志。
+    fn set_movement(&mut self, controller: Entity, movement: Vec2, reason: &'static str) {
+        let Some((character, mut intent)) = self.intent_for(controller) else {
+            return;
+        };
+        if intent.movement != movement {
+            info!(target: "demo::input", ?controller, ?character,
+                before = ?intent.movement, after = ?movement, reason,
+                "Character movement input changed");
+            intent.movement = movement;
+        }
+    }
+}
+
+/// 用当前动作值更新对应角色的移动意图。
 pub(super) fn record_movement(
     event: On<Fire<MoveAction>>,
-    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
+    mut intents: ControlledCharacterIntents,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    if intent.movement != event.value {
-        info!(target: "demo::input", controller = ?event.context, character = ?controlled.character,
-            before = ?intent.movement, after = ?event.value, reason = "move_action",
-            "Character movement input changed");
-        intent.movement = event.value;
-    }
+    intents.set_movement(event.context, event.value, "move_action");
 }
 
+/// 移动动作完成时清除对应角色的移动意图。
 pub(super) fn clear_completed_movement(
     event: On<Complete<MoveAction>>,
-    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
+    mut intents: ControlledCharacterIntents,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    if intent.movement != Vec2::ZERO {
-        info!(target: "demo::input", controller = ?event.context, character = ?controlled.character,
-            before = ?intent.movement, after = ?Vec2::ZERO, reason = "move_action_completed",
-            "Character movement input changed");
-        intent.movement = Vec2::ZERO;
-    }
+    intents.set_movement(event.context, Vec2::ZERO, "move_action_completed");
 }
 
+/// 移动动作取消时清除对应角色的移动意图。
 pub(super) fn clear_cancelled_movement(
     event: On<Cancel<MoveAction>>,
-    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
+    mut intents: ControlledCharacterIntents,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    if intent.movement != Vec2::ZERO {
-        info!(target: "demo::input", controller = ?event.context, character = ?controlled.character,
-            before = ?intent.movement, after = ?Vec2::ZERO, reason = "move_action_cancelled",
-            "Character movement input changed");
-        intent.movement = Vec2::ZERO;
-    }
+    intents.set_movement(event.context, Vec2::ZERO, "move_action_cancelled");
 }
 
 /// 一次性请求保留到固定步消费，即使本渲染帧没有固定步也不会丢失。
-pub(super) fn request_jump(
-    event: On<Fire<JumpAction>>,
-    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
-) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    intent.jump_pending = true;
+pub(super) fn request_jump(event: On<Fire<JumpAction>>, mut intents: ControlledCharacterIntents) {
+    if let Some((_, mut intent)) = intents.intent_for(event.context) {
+        intent.jump_pending = true;
+    }
 }
 
+/// 物品交互请求同样保留到固定步消费。
 pub(super) fn request_interaction(
     event: On<Fire<InteractAction>>,
-    controllers: Query<&ControlsCharacter, With<GameplayContext>>,
-    mut characters: Query<&mut CharacterIntent, With<Character>>,
+    mut intents: ControlledCharacterIntents,
 ) {
-    let Ok(controlled) = controllers.get(event.context) else {
-        return;
-    };
-    let Ok(mut intent) = characters.get_mut(controlled.character) else {
-        return;
-    };
-    intent.interact_pending = true;
+    if let Some((_, mut intent)) = intents.intent_for(event.context) {
+        intent.interact_pending = true;
+    }
 }

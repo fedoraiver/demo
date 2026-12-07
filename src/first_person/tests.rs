@@ -9,7 +9,10 @@ mod relationship_tests {
     #[test]
     fn rebinding_controls_updates_reverse_links_and_routes_to_the_new_character() {
         let mut app = App::new();
-        app.add_observer(record_movement);
+        app.world_mut().spawn((
+            Name::new("Record movement intent"),
+            Observer::new(record_movement),
+        ));
         let first = app
             .world_mut()
             .spawn((Character, CharacterIntent::default()))
@@ -175,9 +178,16 @@ mod action_tests {
     #[test]
     fn actions_are_routed_to_their_own_character() {
         let mut app = App::new();
-        app.add_observer(record_movement)
-            .add_observer(request_jump)
-            .add_observer(request_interaction);
+        let world = app.world_mut();
+        world.spawn((
+            Name::new("Record movement intent"),
+            Observer::new(record_movement),
+        ));
+        world.spawn((Name::new("Request jump"), Observer::new(request_jump)));
+        world.spawn((
+            Name::new("Request item interaction"),
+            Observer::new(request_interaction),
+        ));
         let first = app
             .world_mut()
             .spawn((Character, CharacterIntent::default()))
@@ -210,13 +220,32 @@ mod action_tests {
         assert_eq!(second_intent.movement, Vec2::ZERO);
         assert!(second_intent.jump_pending);
         assert!(!second_intent.interact_pending);
+
+        // 按住移动键可重复触发动作，相同移动轴不应标记意图发生变化。
+        app.world_mut().clear_trackers();
+        app.world_mut()
+            .trigger(fire::<MoveAction>(first_context, Vec2::X));
+        assert!(
+            !app.world()
+                .entity(first)
+                .get_ref::<CharacterIntent>()
+                .unwrap()
+                .is_changed()
+        );
     }
 
     #[test]
     fn movement_completion_and_cancellation_clear_only_their_character() {
         let mut app = App::new();
-        app.add_observer(clear_completed_movement)
-            .add_observer(clear_cancelled_movement);
+        let world = app.world_mut();
+        world.spawn((
+            Name::new("Clear completed movement intent"),
+            Observer::new(clear_completed_movement),
+        ));
+        world.spawn((
+            Name::new("Clear cancelled movement intent"),
+            Observer::new(clear_cancelled_movement),
+        ));
         let first = app
             .world_mut()
             .spawn((
@@ -1244,6 +1273,28 @@ mod pose_tests {
         }
 
         #[test]
+        fn capture_releases_for_non_gameplay_states_without_transition_hooks() {
+            for state in [AppState::MainMenu, AppState::Paused] {
+                let (mut app, window, _, camera, controller) = test_app();
+                assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+
+                // 直接设置状态，让 PreUpdate 捕获系统独立完成释放。
+                app.insert_resource(State::new(state));
+                app.update();
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                let cursor = app.world().get::<CursorOptions>(window).unwrap();
+                assert!(cursor.visible);
+                assert_eq!(cursor.grab_mode, CursorGrabMode::None);
+                assert!(
+                    !**app
+                        .world()
+                        .get::<ContextActivity<GameplayContext>>(controller)
+                        .unwrap()
+                );
+            }
+        }
+
+        #[test]
         fn pause_releases_capture_and_resume_skips_free_cursor_motion() {
             let (mut app, window, _, camera, controller) = test_app_with_states(true);
             assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
@@ -1586,6 +1637,44 @@ mod pose_tests {
                         .get()
                 );
             }
+        }
+
+        #[test]
+        fn character_visual_stays_hidden_while_any_gameplay_controller_has_a_camera() {
+            let (mut app, _, character, camera, first) = test_app();
+            let visual = app
+                .world_mut()
+                .spawn((CharacterVisual, Visibility::Inherited, ChildOf(character)))
+                .id();
+            let second = app
+                .world_mut()
+                .spawn((
+                    GameplayContext,
+                    ControlsCharacter { character },
+                    ControlsCamera { camera },
+                ))
+                .id();
+            // 关系索引也包括无玩法上下文的控制者，不能用它维持视觉隐藏。
+            app.world_mut()
+                .spawn((ControlsCharacter { character }, ControlsCamera { camera }));
+
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(visual),
+                Some(&Visibility::Hidden)
+            );
+            app.world_mut().despawn(first);
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(visual),
+                Some(&Visibility::Hidden)
+            );
+            app.world_mut().despawn(second);
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(visual),
+                Some(&Visibility::Inherited)
+            );
         }
 
         #[test]
