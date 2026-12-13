@@ -3,8 +3,6 @@
 use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
 
-use crate::settings::PrototypeConfig;
-
 /// 通用测试物身份；拾取能力由 Pickable 单独表达。
 #[derive(Component, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -35,9 +33,9 @@ pub(crate) struct CarryGrip {
 }
 
 impl CarryGrip {
-    /// 返回物品握点的局部偏移，缺少握点时使用当前原型配置。
-    pub(super) fn resolve_offset(grip: Option<&Self>, config: &PrototypeConfig) -> Vec3 {
-        grip.map_or(config.hold_offset, |grip| grip.offset)
+    /// 返回物品握点的局部偏移，缺少握点时使用传入的默认偏移。
+    pub(super) fn resolve_offset(grip: Option<&Self>, default_offset: Vec3) -> Vec3 {
+        grip.map_or(default_offset, |grip| grip.offset)
     }
 }
 

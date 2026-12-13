@@ -67,8 +67,8 @@ pub(super) fn sync_held_presentation(
         let Ok(holder) = holders.get(item.held_by.get()) else {
             continue;
         };
-        item.target.translation =
-            holder.translation + holder.rotation * CarryGrip::resolve_offset(item.grip, &config);
+        let offset = CarryGrip::resolve_offset(item.grip, config.hold_offset);
+        item.target.translation = holder.translation + holder.rotation * offset;
         item.target.rotation = holder.rotation;
         if let Some(attachment) = item.attachment
             && !attachment.pending
