@@ -141,103 +141,97 @@ impl SettingsDraft {
             _ => None,
         }
     }
-}
 
-/// 原生输入值实际变化时放弃原值基准，保留尚未完成的原始文本。
-pub(crate) fn set_draft_sensitivity_text(draft: &mut SettingsDraft, text: String) -> bool {
-    if draft.mouse_sensitivity_text == text {
-        return false;
-    }
-    draft.original_mouse_sensitivity = None;
-    draft.mouse_sensitivity_text = text;
-    true
-}
-
-/// 滑条与方向步进共用倍率写入，合法数值以两位小数存入草稿。
-pub(crate) fn set_draft_sensitivity_multiplier(draft: &mut SettingsDraft, value: f32) -> bool {
-    // 滑条的下限已经转换为 f32，并以该精度参与边界比较。
-    let minimum = MIN_MOUSE_SENSITIVITY_UNITS as f32;
-    let Some(value) = quantized_sensitivity_multiplier(f64::from(value), f64::from(minimum)) else {
-        return false;
-    };
-    let text = format!("{value:.2}");
-    let changed = draft.mouse_sensitivity_text != text
-        || draft
-            .unedited_sensitivity()
-            .is_some_and(|original| original != value * MOUSE_SENSITIVITY_PER_UNIT);
-    draft.original_mouse_sensitivity = None;
-    draft.mouse_sensitivity_text = text;
-    changed
-}
-
-/// 提交或失焦时规范合法文本，返回当前文本能否提交。
-pub(crate) fn normalize_draft_sensitivity(draft: &mut SettingsDraft) -> bool {
-    let Some(value) = draft.sensitivity_multiplier() else {
-        return false;
-    };
-    if draft.unedited_sensitivity().is_none() {
-        set_draft_sensitivity_multiplier(draft, value);
-    }
-    true
-}
-
-/// 鼠标拖动与方向步进共用写入边界，返回是否发生实际变化。
-pub(crate) fn set_draft_volume(draft: &mut SettingsDraft, key: SettingKey, value: u8) -> bool {
-    let volume = match key {
-        SettingKey::MasterVolume => &mut draft.audio.master_volume,
-        SettingKey::UiVolume => &mut draft.audio.ui_volume,
-        _ => return false,
-    };
-    let value = value.min(MAX_AUDIO_VOLUME);
-    if *volume == value {
-        return false;
-    }
-    *volume = value;
-    true
-}
-
-/// 左右调整当前字段，自定义值在用户调整该字段后进入菜单范围。
-pub(crate) fn adjust_draft(draft: &mut SettingsDraft, key: SettingKey, direction: i8) {
-    match key {
-        SettingKey::FrameRate => {
-            const OPTIONS: [u32; 6] = [60, 90, 120, 144, 165, 240];
-            if direction > 0 {
-                draft.max_fps = OPTIONS
-                    .into_iter()
-                    .find(|&fps| fps > draft.max_fps)
-                    .unwrap_or(OPTIONS[OPTIONS.len() - 1]);
-            } else if direction < 0 {
-                draft.max_fps = OPTIONS
-                    .into_iter()
-                    .rev()
-                    .find(|&fps| fps < draft.max_fps)
-                    .unwrap_or(OPTIONS[0]);
-            }
+    /// 原生输入值实际变化时放弃原值基准，保留尚未完成的原始文本。
+    pub(crate) fn set_sensitivity_text(&mut self, text: String) -> bool {
+        if self.mouse_sensitivity_text == text {
+            return false;
         }
-        SettingKey::MouseSensitivity => {
-            if direction != 0 {
-                let value = draft
-                    .sensitivity_multiplier()
-                    .unwrap_or(DEFAULT_MOUSE_SENSITIVITY_UNITS)
-                    + MOUSE_SENSITIVITY_STEP * f32::from(direction.signum());
-                set_draft_sensitivity_multiplier(
-                    draft,
-                    value.clamp(
+        self.original_mouse_sensitivity = None;
+        self.mouse_sensitivity_text = text;
+        true
+    }
+
+    /// 滑条与方向步进共用倍率写入，合法数值以两位小数存入草稿。
+    pub(crate) fn set_sensitivity_multiplier(&mut self, value: f32) -> bool {
+        // 滑条的下限已经转换为 f32，并以该精度参与边界比较。
+        let minimum = MIN_MOUSE_SENSITIVITY_UNITS as f32;
+        let Some(value) = quantized_sensitivity_multiplier(f64::from(value), f64::from(minimum))
+        else {
+            return false;
+        };
+        let text = format!("{value:.2}");
+        let changed = self.mouse_sensitivity_text != text
+            || self
+                .unedited_sensitivity()
+                .is_some_and(|original| original != value * MOUSE_SENSITIVITY_PER_UNIT);
+        self.original_mouse_sensitivity = None;
+        self.mouse_sensitivity_text = text;
+        changed
+    }
+
+    /// 提交或失焦时规范合法文本，返回当前文本能否提交。
+    pub(crate) fn normalize_sensitivity(&mut self) -> bool {
+        let Some(value) = self.sensitivity_multiplier() else {
+            return false;
+        };
+        if self.unedited_sensitivity().is_none() {
+            self.set_sensitivity_multiplier(value);
+        }
+        true
+    }
+
+    /// 鼠标拖动与方向步进共用写入边界，返回是否发生实际变化。
+    pub(crate) fn set_volume(&mut self, key: SettingKey, value: u8) -> bool {
+        let volume = match key {
+            SettingKey::MasterVolume => &mut self.audio.master_volume,
+            SettingKey::UiVolume => &mut self.audio.ui_volume,
+            _ => return false,
+        };
+        let value = value.min(MAX_AUDIO_VOLUME);
+        if *volume == value {
+            return false;
+        }
+        *volume = value;
+        true
+    }
+
+    /// 左右调整当前字段，自定义值在用户调整该字段后进入菜单范围。
+    pub(crate) fn adjust(&mut self, key: SettingKey, direction: i8) {
+        match key {
+            SettingKey::FrameRate => {
+                const OPTIONS: [u32; 6] = [60, 90, 120, 144, 165, 240];
+                if direction > 0 {
+                    self.max_fps = OPTIONS
+                        .into_iter()
+                        .find(|&fps| fps > self.max_fps)
+                        .unwrap_or(OPTIONS[OPTIONS.len() - 1]);
+                } else if direction < 0 {
+                    self.max_fps = OPTIONS
+                        .into_iter()
+                        .rev()
+                        .find(|&fps| fps < self.max_fps)
+                        .unwrap_or(OPTIONS[0]);
+                }
+            }
+            SettingKey::MouseSensitivity => {
+                if direction != 0 {
+                    let value = self
+                        .sensitivity_multiplier()
+                        .unwrap_or(DEFAULT_MOUSE_SENSITIVITY_UNITS)
+                        + MOUSE_SENSITIVITY_STEP * f32::from(direction.signum());
+                    self.set_sensitivity_multiplier(value.clamp(
                         MIN_MOUSE_SENSITIVITY_UNITS as f32,
                         MAX_MOUSE_SENSITIVITY_MULTIPLIER,
-                    ),
-                );
+                    ));
+                }
             }
-        }
-        SettingKey::InvertY => draft.invert_y = !draft.invert_y,
-        key @ (SettingKey::MasterVolume | SettingKey::UiVolume) => {
-            let value =
-                i16::from(draft.volume(key).unwrap()) + VOLUME_STEP * i16::from(direction.signum());
-            set_draft_volume(
-                draft,
-                key,
-                value.clamp(0, i16::from(MAX_AUDIO_VOLUME)) as u8,
-            );
+            SettingKey::InvertY => self.invert_y = !self.invert_y,
+            key @ (SettingKey::MasterVolume | SettingKey::UiVolume) => {
+                let value = i16::from(self.volume(key).unwrap())
+                    + VOLUME_STEP * i16::from(direction.signum());
+                self.set_volume(key, value.clamp(0, i16::from(MAX_AUDIO_VOLUME)) as u8);
+            }
         }
     }
 }

@@ -2140,11 +2140,9 @@ mod page_structure_tests {
             .iter(app.world())
             .find_map(|(entity, slider)| (slider.key == SettingKey::MasterVolume).then_some(entity))
             .unwrap();
-        crate::settings::set_draft_volume(
-            &mut app.world_mut().resource_mut::<SettingsDraft>(),
-            SettingKey::MasterVolume,
-            0,
-        );
+        app.world_mut()
+            .resource_mut::<SettingsDraft>()
+            .set_volume(SettingKey::MasterVolume, 0);
         app.world_mut().resource_mut::<MenuState>().status = Some("Settings applied.".into());
         app.update();
         assert!(app.world().get::<MenuRoot>(root).is_some());
@@ -4230,11 +4228,9 @@ mod widgets_tests {
                 .entity_mut(entity)
                 .insert(InheritedVisibility::VISIBLE);
         }
-        crate::settings::set_draft_volume(
-            &mut app.world_mut().resource_mut::<SettingsDraft>(),
-            SettingKey::MasterVolume,
-            50,
-        );
+        app.world_mut()
+            .resource_mut::<SettingsDraft>()
+            .set_volume(SettingKey::MasterVolume, 50);
         for _ in 0..3 {
             app.update();
         }

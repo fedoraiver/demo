@@ -265,32 +265,32 @@ fn draft_preserves_unedited_sensitivity_precision_while_other_fields_change() {
     assert_eq!(draft.mouse_sensitivity_text, "4.99");
     assert_eq!(draft.to_settings().unwrap(), custom);
     let unchanged_text = draft.mouse_sensitivity_text.clone();
-    assert!(!set_draft_sensitivity_text(&mut draft, unchanged_text));
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, 0);
+    assert!(!draft.set_sensitivity_text(unchanged_text));
+    draft.adjust(SettingKey::MouseSensitivity, 0);
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
         0.0037407
     );
-    adjust_draft(&mut draft, SettingKey::InvertY, 0);
+    draft.adjust(SettingKey::InvertY, 0);
     assert!(draft.invert_y);
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
         0.0037407
     );
-    adjust_draft(&mut draft, SettingKey::FrameRate, 1);
+    draft.adjust(SettingKey::FrameRate, 1);
     assert_eq!(draft.max_fps, 90);
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
         0.0037407
     );
-    adjust_draft(&mut draft, SettingKey::MasterVolume, -1);
+    draft.adjust(SettingKey::MasterVolume, -1);
     assert_eq!(draft.audio.master_volume, 95);
-    set_draft_volume(&mut draft, SettingKey::UiVolume, 73);
+    draft.set_volume(SettingKey::UiVolume, 73);
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
         0.0037407
     );
-    assert!(normalize_draft_sensitivity(&mut draft));
+    assert!(draft.normalize_sensitivity());
     assert_eq!(draft.mouse_sensitivity_text, "4.99");
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
@@ -298,12 +298,12 @@ fn draft_preserves_unedited_sensitivity_precision_while_other_fields_change() {
     );
 
     let mut draft = SettingsDraft::from_settings(&custom);
-    assert!(set_draft_sensitivity_multiplier(&mut draft, 1.25));
+    assert!(draft.set_sensitivity_multiplier(1.25));
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
         1.25 * MOUSE_SENSITIVITY_PER_UNIT
     );
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, 1);
+    draft.adjust(SettingKey::MouseSensitivity, 1);
     assert_eq!(draft.mouse_sensitivity_text, "1.26");
     assert_eq!(
         draft.to_settings().unwrap().camera.mouse_sensitivity,
@@ -323,11 +323,11 @@ fn draft_preserves_unedited_sensitivity_precision_while_other_fields_change() {
 fn draft_adjustments_remain_within_menu_limits() {
     let mut draft = SettingsDraft::default();
     for fps in [90, 120, 144, 165, 240, 240] {
-        adjust_draft(&mut draft, SettingKey::FrameRate, 1);
+        draft.adjust(SettingKey::FrameRate, 1);
         assert_eq!(draft.max_fps, fps);
     }
     for fps in [165, 144, 120, 90, 60, 60] {
-        adjust_draft(&mut draft, SettingKey::FrameRate, -1);
+        draft.adjust(SettingKey::FrameRate, -1);
         assert_eq!(draft.max_fps, fps);
     }
     assert!(draft.to_settings().is_ok());
@@ -347,23 +347,23 @@ fn ui_audio_draft_adjustments_preserve_values_and_clamp_only_edited_fields() {
     assert_eq!(draft.to_settings().unwrap().audio, custom.audio);
     assert_eq!(draft.volume(SettingKey::FrameRate), None);
     assert_eq!(draft.volume(SettingKey::MouseSensitivity), None);
-    assert!(!set_draft_volume(&mut draft, SettingKey::FrameRate, 20));
-    adjust_draft(&mut draft, SettingKey::MasterVolume, 0);
+    assert!(!draft.set_volume(SettingKey::FrameRate, 20));
+    draft.adjust(SettingKey::MasterVolume, 0);
     assert_eq!(draft.audio, custom.audio);
-    adjust_draft(&mut draft, SettingKey::MasterVolume, 1);
+    draft.adjust(SettingKey::MasterVolume, 1);
     assert_eq!(draft.audio.master_volume, 78);
     assert_eq!(draft.audio.ui_volume, 97);
-    adjust_draft(&mut draft, SettingKey::UiVolume, 1);
+    draft.adjust(SettingKey::UiVolume, 1);
     assert_eq!(draft.audio.ui_volume, 100);
-    assert!(!set_draft_volume(&mut draft, SettingKey::UiVolume, 255));
-    assert!(set_draft_volume(&mut draft, SettingKey::MasterVolume, 255));
+    assert!(!draft.set_volume(SettingKey::UiVolume, 255));
+    assert!(draft.set_volume(SettingKey::MasterVolume, 255));
     for key in [SettingKey::MasterVolume, SettingKey::UiVolume] {
         for _ in 0..22 {
-            adjust_draft(&mut draft, key, -1);
+            draft.adjust(key, -1);
         }
         assert_eq!(draft.volume(key), Some(0));
         for _ in 0..22 {
-            adjust_draft(&mut draft, key, 1);
+            draft.adjust(key, 1);
         }
         assert_eq!(draft.volume(key), Some(100));
     }
@@ -454,17 +454,17 @@ fn sensitivity_multiplier_validates_raw_text_before_quantizing_and_normalizing()
         (" 2.5 ", 2.5, "2.50"),
         ("1e-2", 0.01, "0.01"),
     ] {
-        set_draft_sensitivity_text(&mut draft, input.into());
+        draft.set_sensitivity_text(input.into());
         assert_eq!(draft.mouse_sensitivity_text, input);
         assert_eq!(draft.sensitivity_multiplier(), Some(expected), "{input}");
         assert_eq!(
             draft.to_settings().unwrap().camera.mouse_sensitivity,
             expected * MOUSE_SENSITIVITY_PER_UNIT
         );
-        assert!(normalize_draft_sensitivity(&mut draft));
+        assert!(draft.normalize_sensitivity());
         assert_eq!(draft.mouse_sensitivity_text, normalized);
-        assert!(normalize_draft_sensitivity(&mut draft));
-        assert!(!set_draft_sensitivity_multiplier(&mut draft, expected));
+        assert!(draft.normalize_sensitivity());
+        assert!(!draft.set_sensitivity_multiplier(expected));
     }
     for invalid in [
         "",
@@ -486,16 +486,16 @@ fn sensitivity_multiplier_validates_raw_text_before_quantizing_and_normalizing()
         "1e100",
         "1.2.3",
     ] {
-        set_draft_sensitivity_text(&mut draft, invalid.into());
+        draft.set_sensitivity_text(invalid.into());
         assert_eq!(draft.sensitivity_multiplier(), None, "{invalid}");
-        assert!(!normalize_draft_sensitivity(&mut draft), "{invalid}");
+        assert!(!draft.normalize_sensitivity(), "{invalid}");
         assert_eq!(draft.mouse_sensitivity_text, invalid);
         assert_eq!(
             draft.to_settings().unwrap_err(),
             DraftValidationError::SensitivityText
         );
     }
-    set_draft_sensitivity_multiplier(&mut draft, 1.23);
+    draft.set_sensitivity_multiplier(1.23);
     for invalid in [
         0.0,
         -0.0,
@@ -506,7 +506,7 @@ fn sensitivity_multiplier_validates_raw_text_before_quantizing_and_normalizing()
         f32::INFINITY,
         f32::NEG_INFINITY,
     ] {
-        assert!(!set_draft_sensitivity_multiplier(&mut draft, invalid));
+        assert!(!draft.set_sensitivity_multiplier(invalid));
         assert_eq!(draft.mouse_sensitivity_text, "1.23");
     }
 }
@@ -514,23 +514,20 @@ fn sensitivity_multiplier_validates_raw_text_before_quantizing_and_normalizing()
 #[test]
 fn sensitivity_step_clamps_to_limits_and_replaces_invalid_text_from_default() {
     let mut draft = SettingsDraft::default();
-    assert!(set_draft_sensitivity_multiplier(
-        &mut draft,
-        MIN_MOUSE_SENSITIVITY_UNITS as f32
-    ));
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, -1);
+    assert!(draft.set_sensitivity_multiplier(MIN_MOUSE_SENSITIVITY_UNITS as f32));
+    draft.adjust(SettingKey::MouseSensitivity, -1);
     assert_eq!(draft.mouse_sensitivity_text, "0.01");
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, 1);
+    draft.adjust(SettingKey::MouseSensitivity, 1);
     assert_eq!(draft.mouse_sensitivity_text, "0.02");
-    set_draft_sensitivity_multiplier(&mut draft, 10.0);
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, 1);
+    draft.set_sensitivity_multiplier(10.0);
+    draft.adjust(SettingKey::MouseSensitivity, 1);
     assert_eq!(draft.mouse_sensitivity_text, "10.00");
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, -1);
+    draft.adjust(SettingKey::MouseSensitivity, -1);
     assert_eq!(draft.mouse_sensitivity_text, "9.99");
-    set_draft_sensitivity_text(&mut draft, "1e".into());
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, 0);
+    draft.set_sensitivity_text("1e".into());
+    draft.adjust(SettingKey::MouseSensitivity, 0);
     assert_eq!(draft.mouse_sensitivity_text, "1e");
-    adjust_draft(&mut draft, SettingKey::MouseSensitivity, 1);
+    draft.adjust(SettingKey::MouseSensitivity, 1);
     assert_eq!(draft.mouse_sensitivity_text, "5.01");
 }
 

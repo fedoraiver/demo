@@ -8,10 +8,7 @@ use super::{
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
-    settings::{
-        DraftValidationError, GameSettings, SettingsDraft, adjust_draft, apply_draft,
-        normalize_draft_sensitivity, set_draft_sensitivity_multiplier, set_draft_volume,
-    },
+    settings::{DraftValidationError, GameSettings, SettingsDraft, apply_draft},
 };
 use bevy::{
     input_focus::{FocusCause, InputFocus},
@@ -163,7 +160,7 @@ fn handle_requests(
             if menu.tab == SettingsTab::Controls
                 && sensitivity::has_editor_focus(&sensitivity_inputs, input_focus.get())
             {
-                normalize_draft_sensitivity(&mut draft);
+                draft.normalize_sensitivity();
             }
             menu.tab = tab;
             menu.status = None;
@@ -176,7 +173,7 @@ fn handle_requests(
         }
         UiAction::Adjust(key, direction) if menu.page == MenuPage::Settings => {
             let before = draft.clone();
-            adjust_draft(&mut draft, key, direction);
+            draft.adjust(key, direction);
             if before == *draft {
                 return;
             }
@@ -203,7 +200,7 @@ fn handle_requests(
             {
                 return;
             }
-            if !normalize_draft_sensitivity(&mut draft) {
+            if !draft.normalize_sensitivity() {
                 menu.status = Some(sensitivity::INPUT_ERROR.into());
                 return;
             }
@@ -216,8 +213,7 @@ fn handle_requests(
                 slider_edits
                     .sensitivity_text
                     .get_or_insert_with(|| draft.mouse_sensitivity_text.clone());
-                if set_draft_sensitivity_multiplier(
-                    &mut draft,
+                if draft.set_sensitivity_multiplier(
                     f32::from(step) / f32::from(crate::settings::MOUSE_SENSITIVITY_STEPS_PER_UNIT),
                 ) {
                     menu.status = None;
@@ -247,7 +243,7 @@ fn handle_requests(
                 {
                     slider_edits.volume = Some((key, previous));
                 }
-                if set_draft_volume(&mut draft, key, value) {
+                if draft.set_volume(key, value) {
                     menu.status = None;
                 }
                 if !finish_after_sample {
@@ -277,7 +273,7 @@ fn handle_requests(
                 return;
             }
             if sensitivity::has_editor_focus(&sensitivity_inputs, input_focus.get()) {
-                normalize_draft_sensitivity(&mut draft);
+                draft.normalize_sensitivity();
             }
             match apply_draft(&draft, settings.reborrow(), &mut commands) {
                 Ok(()) => menu.status = Some("Settings applied.".into()),
