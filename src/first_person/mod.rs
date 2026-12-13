@@ -36,7 +36,7 @@ use actions::{
 use camera::{follow_first_person_camera, on_camera_look, sync_character_visibility};
 use capture::sync_mouse_capture;
 use facing::sync_character_facing;
-use queries::{CaptureCamera, CaptureController, ControllerTargets};
+use queries::{CaptureCamera, CaptureController};
 
 const EYE_HEIGHT_M: f32 = 1.65;
 const PITCH_LIMIT_DEGREES: f32 = 85.0;
@@ -136,12 +136,12 @@ impl FirstPersonCamera {
             .with_rotation(Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch))
     }
 
-    /// 根据观察位移对应的弧度增量计算受限的俯仰角。
-    fn pitch_after_look(&self, delta_radians: f32) -> f32 {
-        (self.pitch + delta_radians).clamp(
+    /// 按弧度增量更新俯仰角，并限制在允许的观察范围内。
+    fn apply_vertical_look(&mut self, delta_radians: f32) {
+        self.pitch = (self.pitch + delta_radians).clamp(
             -PITCH_LIMIT_DEGREES.to_radians(),
             PITCH_LIMIT_DEGREES.to_radians(),
-        )
+        );
     }
 }
 

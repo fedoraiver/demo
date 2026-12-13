@@ -33,7 +33,7 @@ pub(super) fn on_camera_look(
     } else {
         delta.y
     };
-    view.pitch = view.pitch_after_look(vertical);
+    view.apply_vertical_look(vertical);
     // 连续角度只采样调试日志，捕获和失效状态仍逐次记录。
     if time.elapsed_secs_f64() >= *next_log_at {
         debug!(target: "demo::camera", camera = ?controlled.camera, character = ?target.character,

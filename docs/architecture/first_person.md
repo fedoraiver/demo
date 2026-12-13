@@ -10,7 +10,7 @@
 
 `FirstPersonPlugin` 使用显式安装的 `bevy_enhanced_input` 注册 `MoveAction`、`LookAction`、`JumpAction` 和 `InteractAction`。设备绑定位于控制者的 `GameplayContext`，Observer 从事件的 `context` 查到对应控制目标，再写入目标状态。
 
-- `ControlledCharacterIntents` 通过有效的玩法控制者读取并更新对应角色的输入意图。角色朝向使用 `ControllerTargets` 读取控制者的 `ControlsCharacter` 和 `ControlsCamera`。
+`ControlledCharacterIntents` 通过有效的玩法控制者读取并更新对应角色的输入意图。`sync_character_facing` 只处理同时具有 `ControlsCharacter` 和 `ControlsCamera` 的玩法控制者，并在同步朝向前确认相机目标与受控角色一致。
 
 移动、跳跃和交互沿下面的路径进入固定模拟：
 
