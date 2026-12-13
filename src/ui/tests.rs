@@ -2814,6 +2814,32 @@ mod requests_tests {
     }
 
     #[test]
+    fn sensitivity_drag_confirms_once_when_sample_and_release_share_a_frame() {
+        let mut app = test_app();
+        request(&mut app, UiAction::OpenSettings);
+        request(&mut app, UiAction::SelectTab(SettingsTab::Controls));
+        drain_sounds(&mut app);
+
+        for action in [
+            UiAction::SetSensitivity(200),
+            UiAction::SetSensitivity(123),
+            UiAction::FinishSensitivitySlider,
+        ] {
+            app.world_mut().write_message(UiRequest { action });
+        }
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<SettingsDraft>()
+                .mouse_sensitivity_text,
+            "1.23"
+        );
+        assert_eq!(drain_sounds(&mut app), [SoundCue::MenuConfirm]);
+        request(&mut app, UiAction::FinishSensitivitySlider);
+        assert!(drain_sounds(&mut app).is_empty());
+    }
+
+    #[test]
     fn enhanced_input_adjusts_focused_volume_without_rebuilding_or_repeating() {
         let mut app = test_app();
         request(&mut app, UiAction::OpenSettings);

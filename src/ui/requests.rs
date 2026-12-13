@@ -293,16 +293,8 @@ fn handle_requests(
         }
         _ => return,
     }
-    if !matches!(action, UiAction::SetVolume(..) | UiAction::FinishVolumeEdit) {
-        // 只在其他操作真正被接受后结束旧手势，无效确认或边界调整不破坏初值。
-        slider_edits.volume = None;
-    }
-    if !matches!(
-        action,
-        UiAction::SetSensitivity(_) | UiAction::FinishSensitivitySlider
-    ) {
-        slider_edits.sensitivity_text = None;
-    }
+    // 未结束的采样和无效请求已提前返回，只有已接受的操作才结束旧手势。
+    *slider_edits = SliderEdits::default();
     // 只对本帧真正消费并接受的语义请求反馈，鼠标与确认键并存也只产生一次。
     if let Ok(source) = controllers.single() {
         sounds.write(SoundRequest::new(cue, source));
