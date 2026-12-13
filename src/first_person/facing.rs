@@ -9,14 +9,13 @@ const FACING_QUATERNION_COMPONENT_TOLERANCE: f32 = 0.000001;
 /// 在固定模拟前及逐帧持握目标同步前设置水平朝向，站立、横移和后退时也跟随视角。
 pub(super) fn sync_character_facing(
     mut commands: Commands,
-    controllers: Query<ControllerTargets, With<GameplayContext>>,
+    controllers: Query<(&ControlsCharacter, &ControlsCamera), With<GameplayContext>>,
     mut cameras: Query<(&mut FirstPersonCamera, &CameraTarget)>,
     mut characters: Query<(&mut Transform, &Position), With<Character>>,
     held_turn: HeldItemTurn,
 ) {
-    for controller in &controllers {
-        let controlled_character = controller.character;
-        let Ok((mut view, target)) = cameras.get_mut(controller.camera.camera) else {
+    for (controlled_character, controlled_camera) in &controllers {
+        let Ok((mut view, target)) = cameras.get_mut(controlled_camera.camera) else {
             continue;
         };
         let character = controlled_character.character;

@@ -4,12 +4,6 @@ use super::{CameraTarget, ControlsCamera, ControlsCharacter, GameplayContext, Mo
 use bevy::{ecs::query::QueryData, prelude::Entity};
 use bevy_enhanced_input::prelude::ContextActivity;
 
-#[derive(QueryData)]
-pub(super) struct ControllerTargets {
-    pub character: &'static ControlsCharacter,
-    pub camera: &'static ControlsCamera,
-}
-
 /// 控制关系缺失时也要检查控制者，清除仍然有效的玩法输入。
 #[derive(QueryData)]
 pub(super) struct CaptureController {
