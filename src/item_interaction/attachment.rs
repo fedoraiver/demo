@@ -141,7 +141,7 @@ pub(super) fn align_attachments(
             continue;
         };
         let attachment = &mut item.attachment;
-        let target = CarryGrip::resolve_offset(item.grip, &config);
+        let target = CarryGrip::resolve_offset(item.grip, config.hold_offset);
         let offset = target - attachment.local_pose.translation;
         let angle = attachment.local_pose.rotation.angle_between(Quat::IDENTITY);
         if offset.length_squared() < ALIGN_POSITION_TOLERANCE_SQUARED_M2
