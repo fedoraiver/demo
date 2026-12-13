@@ -5,6 +5,7 @@
 | 改动内容 | 按需查阅 |
 | --- | --- |
 | `Entity`、`Component`、`Relationship`、`Resource`、`Local`、`NonSend` 或 Component Hook | [ECS 数据与 Component Lifecycle](data.md) |
+| 选择纯成员函数或普通函数，判断是否值得提取共用逻辑 | [数据类型的纯成员函数](data.md#数据类型的纯成员函数) · [避免过度抽象](systems.md#避免过度抽象) |
 | `SystemParam`、`Query`、Change Detection、按需运行 `System` 或共用接口 | [System 与接口设计](systems.md) |
 | `Scene`、UI、`Entity` 层级、BSN、`Ready` 或 `Component` 装配 | [Scene 与 UI 装配规范](assembly.md) |
 | `Schedule`、`SystemSet`、`Command` 生效时机或 `bevy_state` | [Schedule、Command 与 States](scheduling.md) |
