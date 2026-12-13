@@ -5,19 +5,26 @@
 - 用 `Entity` 表示同一 `World` 内的身份。通过组合 `Component` 表达能力和状态。用 Marker Component 标记 `Entity`，并用 `With<T>`、`Without<T>` 等 Query Filter 选择目标。`Name` 用于诊断，具体 `Entity` 由 `Query`、`Relationship` 或当次输入提供。
 - 项目代码创建的运行时 `Entity` 及其子 `Entity` 必须在初始 `Component` 或 `Scene` 组合中提供非空 `Name`，可用 BSN 的 `#name` 或 Required Components 提供。测试 fixture、第三方内部 `Entity` 和导入资产内部节点不受此项约束。
 - `Entity` 自身的数据使用 `#[derive(Component)]` 的结构体或枚举。按职责、访问模式和生命周期组合与拆分 `Component`，通过组合复用行为。为同一业务状态保留明确的数据来源，优先复用适用的 Bevy `Component`，例如 `Transform`。
-- `Component` 只提供接受显式输入的只读辅助函数，例如取值、校验、换算和构造新值。辅助函数保持纯函数语义。玩法更新、跨 `Entity` 交互和其他副作用由 `System`、`Observer` 或 `Command` 实现。Component Lifecycle 的不变量由所属模块中的独立 Hook 函数维护。
 - 持久的跨 `Entity` 关联使用 Bevy 的 `Relationship` / `RelationshipTarget`，由 Bevy 维护反向索引。真实层级使用 `ChildOf` / `Children`。`Children` 使用 `linked_spawn`，销毁父 `Entity` 会递归销毁其子树。选择 `ChildOf` 时核对这些 `Entity` 是否共享该生命周期。其他关联使用表达业务含义的 `Relationship`，并定义目标销毁时的清理策略。普通 `Entity` 字段可以承载 `Message` 目标或 `Command` 参数等操作数据。执行时按需查询当前的 `Entity` 和 `Component`，避免长期持有其他 `Entity` 的 `Component` 引用。[ChildOf](https://docs.rs/bevy_ecs/0.20.1/bevy_ecs/hierarchy/struct.ChildOf.html) · [菜单背景清理示例](../../src/ui/tests.rs)
 
 ## Resource 与 Local
 
 - `Resource` 是以 `World` 为作用域的单例 `Component`，`#[derive(Resource)]` 为类型实现这两个 trait。当数据归属于整个 `World` 且同类型至多一份时，使用 `Resource`，例如全局设置和全局索引。用 `Res<T>` / `ResMut<T>` 访问，`insert_resource` 会替换同类型的现有值。当前 `World` 只有一个玩家时，玩家自身的数据仍放在玩家的 `Component` 上，可用 `Single` 表达恰好匹配一个 `Entity` 的要求。各 `SubApp` 拥有各自的 `World` 和 `Resource` 实例。[Resource](https://docs.rs/bevy/0.20.1/bevy/ecs/resource/trait.Resource.html)
-- `Resource` 的自定义方法也只提供只读纯函数，包括构造、校验和计算新值。写入由持有相应访问权的 `System`、`Observer` 或 `Command` 负责。多个调用点共用的写入规则放在数据所属模块的普通函数中，例如设置草稿的输入校验和更新。
 - 跨次运行的业务状态必须通过 `Component`、`Resource` 或 `Local<T>` 保存，并通过 `SystemParam` 访问。`System` 闭包只能捕获固定输入。其他 `System` 也需要访问的状态按数据归属放入 `Component` 或 `Resource`。只由同一个 `System` 实例跨次使用的状态用 `Local<T>`，例如日志采样时间或可复用的临时缓冲。`System` 停用期间，`Local` 保留原值。需要随 `Entity` 销毁或按应用状态清理的数据，应明确其生命周期和重置时机。
 - 用 `init_non_send::<T>()` 初始化或 `insert_non_send` 插入只能在主线程访问的数据，通过 `NonSend<T>` 或 `NonSendMut<T>` 声明访问。如果 `System` 只需要固定在主线程运行，可以使用 `NonSendMarker`。项目用 `NonSendMut<NativePolicies>` 持有原生窗口守卫，相关线程和清理边界由窗口模块维护。[NonSendMarker](https://docs.rs/bevy/0.20.1/bevy/ecs/system/struct.NonSendMarker.html) · [原生窗口策略](../architecture/window_policy.md)
 
+## 数据类型的纯成员函数
+
+项目为 `Component`、`Resource` 和 `States` 类型自定义的成员函数必须满足下述纯度约定。该约定也适用于通过其他 trait 要求实现 `Component` 或 `Resource` 的类型，例如 `Relationship` 要求实现 `Component`。[`FromWorld::from_world`](../../src/ui/theme.rs) 等由 Bevy 定义的 trait 接口遵循各自的契约。
+
+- 本项目允许纯成员函数更新自身。只读访问用 `&self`，原地更新自身字段用 `&mut self`。给定相同的自身初值和显式输入，返回值和更新后的自身状态应相同。方法不依赖隐式的外部状态，也不产生对自身以外的副作用。
+- 普通函数符合上述条件且规则归属于某个类型时，可以改为该类型的成员函数。例如 [`PrototypeConfig::item_cube_edge_length`](../../src/settings/prototype.rs) 读取配置计算方块边长，[`SettingsDraft::set_volume`](../../src/settings/draft.rs) 限制音量范围并更新草稿自身的字段。多个输入地位相当、规则没有明确归属类型时，保留模块内的普通函数。
+- `System`、`Observer` 或 `Command` 负责取得读写权限、协调多个对象的更新并执行外部副作用。成员函数不修改其他对象，不通过共享句柄写入外部状态，也不记录日志、写文件或提交 `Command`。
+- 状态值的纯方法定义在实现 `States` 的类型上，例如 [`AppState`](../../src/game_flow/mod.rs)。Bevy 用 `State<AppState>` 这个 `Resource` 保存当前值。[状态转换](scheduling.md#bevy_state-与有限状态机)请求仍通过 `NextState<AppState>` 提交。
+
 ## Component Hook 与 Lifecycle Event
 
-Component Hook 用于维护 Component Lifecycle 的不变量，例如保持 `Component` 和索引对应。其他功能可通过 `Observer` 监听 Lifecycle Event，用 `On<Add<T>>`、`On<Insert<T>>`、`On<Discard<T>>`、`On<Remove<T>>` 或 `On<Despawn<T>>` 附加响应。需要在 `Schedule` 中批量处理 `Component` 新增或值变化时，使用 Change Detection。
+由所属模块的独立 Hook 函数维护 Component Lifecycle 的不变量，例如保持 `Component` 和索引对应。其他功能可通过 `Observer` 监听 Lifecycle Event，用 `On<Add<T>>`、`On<Insert<T>>`、`On<Discard<T>>`、`On<Remove<T>>` 或 `On<Despawn<T>>` 附加响应。需要在 `Schedule` 中批量处理 `Component` 新增或值变化时，使用 Change Detection。
 
 | `Component` 操作 | Component Hook 执行顺序 |
 | --- | --- |
