@@ -18,10 +18,7 @@ pub use config::{
 };
 #[cfg(test)]
 pub(crate) use config::{DEFAULT_MOUSE_SENSITIVITY, MAX_MOUSE_SENSITIVITY, MIN_MOUSE_SENSITIVITY};
-pub(crate) use draft::{
-    DraftValidationError, adjust_draft, normalize_draft_sensitivity,
-    set_draft_sensitivity_multiplier, set_draft_sensitivity_text, set_draft_volume,
-};
+pub(crate) use draft::DraftValidationError;
 pub use draft::{SettingKey, SettingsDraft};
 pub use prototype::PrototypeConfig;
 
