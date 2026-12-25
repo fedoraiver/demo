@@ -7,9 +7,10 @@ from gameplay import camera_view, entities, motion, position, session_entities, 
 
 
 CASES = {
-    "MENU-01.main_menu_ready": "启动时只有主菜单相机，四个可操作按钮已完成布局，玩法实体尚未创建。",
+    "MENU-01.main_menu_ready": "启动时只有主菜单相机，五个可操作按钮已完成布局，玩法实体尚未创建。",
     "MENU-02.keyboard_navigation": "方向键改变菜单焦点，Enter 打开所选帮助页，Esc 返回。",
     "MENU-02.mouse_help_and_back": "鼠标点击打开帮助页和返回主菜单，保存实际帮助页截图。",
+    "MENU-02.multiplayer_entry": "从主菜单进入联机页，确认建房、地址和加入控件可用，创建房间后离开。",
     "MENU-07.start_game_scene": "点击开始后，主菜单相机消失，生成一名角色、三个方块、一块地面和一台玩法相机。",
     "MENU-07.pause_input_isolation": "腾空时暂停释放光标，按键和鼠标位移不改变角色、镜头或方块状态。",
     "MENU-08.resume_session": "从暂停页打开帮助后返回，恢复原场景并继续模拟与鼠标捕获。",
@@ -42,14 +43,14 @@ def pause(game):
 def exercise(game):
     with game.case("MENU-01.main_menu_ready") as evidence:
         game.wait(lambda: state(game, "MainMenu") and menu_page(game, "Main"), "主菜单出现")
-        expected_actions = {"StartGame", "OpenSettings", "OpenHelp", "Quit"}
+        expected_actions = {"StartGame", "OpenSettings", "OpenHelp", "OpenMultiplayer", "Quit"}
 
         def laid_out():
             layout = button_layout(game)
-            return layout if (len(layout) == 4 and {item["action"] for item in layout} == expected_actions
+            return layout if (len(layout) == len(expected_actions) and {item["action"] for item in layout} == expected_actions
                               and all(min(item["size"]) > 0 for item in layout)) else None
 
-        main_buttons = game.wait(laid_out, "主菜单四个按钮具备可点击布局")
+        main_buttons = game.wait(laid_out, "主菜单五个按钮具备可点击布局")
         menu_cameras = entities(game, "camera")
         # 实体首次生成前，部分反射组件还没有注册进 World 的组件表。
         scene = session_entities(game, strict=False)
@@ -80,6 +81,31 @@ def exercise(game):
         evidence["screenshot"] = game.screenshot("help.png")
         game.click("Back")
         game.wait(lambda: menu_page(game, "Main"), "鼠标点击返回主菜单")
+
+    with game.case("MENU-02.multiplayer_entry") as evidence:
+        game.click("OpenMultiplayer")
+        game.wait(lambda: menu_page(game, "Multiplayer"), "联机页出现")
+        expected = {"HostMultiplayer", "EditMultiplayerAddress", "JoinMultiplayer", "Back"}
+
+        def multiplayer_buttons():
+            layout = button_layout(game)
+            if {item["action"] for item in layout} == expected and all(min(item["size"]) > 0 for item in layout):
+                return layout
+            return None
+
+        evidence["buttons"] = game.wait(multiplayer_buttons, "联机页控件完成布局")
+        evidence["screenshot"] = game.screenshot("multiplayer.png")
+        game.click("HostMultiplayer")
+
+        def waiting_for_guest():
+            status = game.resource("demo_acceptance::hide_and_seek::PvpStatus")
+            if status["active"] and status["is_host"] and not status["connected"]:
+                return status
+            return None
+
+        evidence["lobby"] = game.wait(waiting_for_guest, "房主进入等待状态")
+        game.click("LeaveMultiplayer")
+        game.wait(lambda: menu_page(game, "Main"), "离开房间后返回主菜单")
 
     with game.case("MENU-07.start_game_scene") as evidence:
         original = start_session(game)

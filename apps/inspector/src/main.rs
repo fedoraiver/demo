@@ -12,6 +12,8 @@ mod character;
 mod first_person;
 #[path = "../../../src/game_flow/mod.rs"]
 mod game_flow;
+#[path = "../../../src/hide_and_seek/mod.rs"]
+mod hide_and_seek;
 #[path = "../../../src/inspector/mod.rs"]
 mod inspector;
 #[path = "../../../src/item_interaction/mod.rs"]
@@ -69,6 +71,7 @@ fn main() -> AppExit {
         item_interaction::ItemInteractionPlugin,
         first_person::FirstPersonPlugin,
         scene_assembly::SceneAssemblyPlugin,
+        hide_and_seek::HideAndSeekPlugin,
         ui::GameUiPlugin,
         audio::GameAudioPlugin,
     ));

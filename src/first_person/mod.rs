@@ -135,6 +135,11 @@ impl FirstPersonCamera {
             .with_rotation(Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch))
     }
 
+    /// 提供投掷方向和远端输入使用的观察角，单位为弧度。
+    pub(crate) fn angles(&self) -> (f32, f32) {
+        (self.yaw, self.pitch)
+    }
+
     fn apply_vertical_look(&mut self, delta: f32) {
         self.pitch = (self.pitch + delta).clamp(
             -PITCH_LIMIT_DEGREES.to_radians(),
@@ -155,6 +160,14 @@ pub(crate) struct MouseLookState {
     initialized: bool,
     skip_motion: bool,
     target_available: bool,
+    pvp_blocked: bool,
+}
+
+impl MouseLookState {
+    /// 联机动作仅在本机已捕获鼠标时生效。
+    pub(crate) fn is_captured(&self) -> bool {
+        self.active
+    }
 }
 
 /// 注册第一人称动作、捕获、朝向与镜头，不安装输入基础设施或物理插件。

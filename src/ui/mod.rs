@@ -2,6 +2,7 @@
 
 mod backdrop;
 mod lifecycle;
+mod multiplayer;
 mod navigation;
 mod pages;
 mod pointer;
@@ -37,6 +38,9 @@ pub enum MenuPage {
     Settings,
     Help,
     Pause,
+    Multiplayer,
+    MultiplayerPause,
+    MultiplayerResult,
 }
 
 /// 设置分类只展示已接通的能力。
@@ -99,6 +103,13 @@ pub(crate) enum MenuInputSource {
 )]
 pub enum UiAction {
     StartGame,
+    OpenMultiplayer,
+    HostMultiplayer,
+    EditMultiplayerAddress,
+    JoinMultiplayer,
+    SwapMultiplayerRoles,
+    StartMultiplayerRound,
+    LeaveMultiplayer,
     OpenSettings,
     OpenHelp,
     Quit,
@@ -174,6 +185,7 @@ pub(crate) fn register_menu(app: &mut App) {
             (UiSystems::Build, UiSystems::Pointer, UiSystems::Style).chain(),
         );
     navigation::register(app);
+    multiplayer::register(app);
     requests::register(app);
     pointer::register(app);
     pages::register(app);

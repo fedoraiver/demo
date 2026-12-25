@@ -1,6 +1,11 @@
 //! 键盘与手柄使用 Enhanced Input，鼠标使用 Bevy UI 交互，统一产生菜单请求。
 
-use bevy::{input::InputSystems, prelude::*, window::PrimaryWindow};
+use bevy::{
+    input::InputSystems,
+    input_focus::{InputFocus, InputFocusSystems},
+    prelude::*,
+    window::PrimaryWindow,
+};
 use bevy_enhanced_input::prelude::{Press, *};
 
 use crate::audio::{SoundCue, SoundRequest};
@@ -29,8 +34,15 @@ struct ConfirmAction;
 #[action_output(bool)]
 struct BackAction;
 
+/// 在原生文本派发前记录编辑归属，避免菜单动作穿透同帧焦点变化。
+#[derive(Resource, Default, PartialEq, Eq)]
+struct MenuTextEditing {
+    action: Option<UiAction>,
+}
+
 pub(super) fn register(app: &mut App) {
-    app.add_input_context::<MenuContext>()
+    app.init_resource::<MenuTextEditing>()
+        .add_input_context::<MenuContext>()
         .add_observer(previous)
         .add_observer(next)
         .add_observer(left)
@@ -40,10 +52,31 @@ pub(super) fn register(app: &mut App) {
         .add_systems(Startup, spawn_menu_input_controller)
         .add_systems(
             PreUpdate,
-            sync_context
+            (
+                sync_context,
+                capture_text_editing.before(InputFocusSystems::Dispatch),
+            )
                 .after(InputSystems)
                 .before(EnhancedInputSystems::Prepare),
         );
+}
+
+fn capture_text_editing(
+    focus: Res<InputFocus>,
+    sensitivity: Query<(), With<super::sensitivity::SensitivityInput>>,
+    address: Query<(), With<super::multiplayer::AddressInput>>,
+    mut editing: ResMut<MenuTextEditing>,
+) {
+    let action = focus.get().and_then(|entity| {
+        if sensitivity.contains(entity) {
+            Some(UiAction::FinishSensitivityEdit)
+        } else if address.contains(entity) {
+            Some(UiAction::JoinMultiplayer)
+        } else {
+            None
+        }
+    });
+    editing.set_if_neq(MenuTextEditing { action });
 }
 
 /// 菜单上下文覆盖所有页面，Esc 在游戏运行时表达暂停，而不另读底层按键。
@@ -177,13 +210,13 @@ fn step_focus(
 fn previous(
     _event: On<Fire<PreviousAction>>,
     menu: Res<MenuState>,
-    editing: Res<super::sensitivity::SensitivityEditing>,
+    editing: Res<MenuTextEditing>,
     mut focus: ResMut<MenuFocus>,
     mut source: ResMut<MenuInputSource>,
     buttons: Query<(Entity, &MenuButton)>,
     mut sounds: MessageWriter<SoundRequest>,
 ) {
-    if editing.active {
+    if editing.action.is_some() {
         return;
     }
 
@@ -195,13 +228,13 @@ fn previous(
 fn next(
     _event: On<Fire<NextAction>>,
     menu: Res<MenuState>,
-    editing: Res<super::sensitivity::SensitivityEditing>,
+    editing: Res<MenuTextEditing>,
     mut focus: ResMut<MenuFocus>,
     mut source: ResMut<MenuInputSource>,
     buttons: Query<(Entity, &MenuButton)>,
     mut sounds: MessageWriter<SoundRequest>,
 ) {
-    if editing.active {
+    if editing.action.is_some() {
         return;
     }
 
@@ -232,13 +265,13 @@ fn adjust_focused(
 fn left(
     _event: On<Fire<LeftAction>>,
     menu: Res<MenuState>,
-    editing: Res<super::sensitivity::SensitivityEditing>,
+    editing: Res<MenuTextEditing>,
     focus: Res<MenuFocus>,
     mut source: ResMut<MenuInputSource>,
     buttons: Query<&MenuButton>,
     mut requests: MessageWriter<UiRequest>,
 ) {
-    if editing.active {
+    if editing.action.is_some() {
         return;
     }
 
@@ -251,13 +284,13 @@ fn left(
 fn right(
     _event: On<Fire<RightAction>>,
     menu: Res<MenuState>,
-    editing: Res<super::sensitivity::SensitivityEditing>,
+    editing: Res<MenuTextEditing>,
     focus: Res<MenuFocus>,
     mut source: ResMut<MenuInputSource>,
     buttons: Query<&MenuButton>,
     mut requests: MessageWriter<UiRequest>,
 ) {
-    if editing.active {
+    if editing.action.is_some() {
         return;
     }
 
@@ -270,16 +303,14 @@ fn right(
 fn confirm(
     _event: On<Fire<ConfirmAction>>,
     menu: Res<MenuState>,
-    editing: Res<super::sensitivity::SensitivityEditing>,
+    editing: Res<MenuTextEditing>,
     focus: Res<MenuFocus>,
     mut source: ResMut<MenuInputSource>,
     buttons: Query<&MenuButton>,
     mut requests: MessageWriter<UiRequest>,
 ) {
-    if editing.active {
-        requests.write(UiRequest {
-            action: UiAction::FinishSensitivityEdit,
-        });
+    if let Some(action) = editing.action {
+        requests.write(UiRequest { action });
         return;
     }
 

@@ -2,11 +2,16 @@
 
 use bevy::{prelude::*, window::PrimaryWindow};
 
-use crate::settings::SettingsDraft;
+use crate::{hide_and_seek::PvpStatus, settings::SettingsDraft};
 
 use super::{
-    MenuPage, MenuRoot, MenuState, SettingKey, SettingsTab, UiAction, UiSystems,
-    scroll::settings_scroll_frame, style::setting_value, theme::*, volume::volume_row, widgets::*,
+    MenuFocus, MenuPage, MenuRoot, MenuState, SettingKey, SettingsTab, UiAction, UiSystems,
+    multiplayer::{self, AddressDraft, LobbyControls},
+    scroll::settings_scroll_frame,
+    style::setting_value,
+    theme::*,
+    volume::volume_row,
+    widgets::*,
 };
 
 #[derive(Component, Default, Clone)]
@@ -39,20 +44,31 @@ pub(super) fn rebuild_page(
     theme: Res<UiTheme>,
     windows: Query<&Window, With<PrimaryWindow>>,
     roots: Query<Entity, With<MenuRoot>>,
-    mut previous_layout: Local<Option<(MenuPage, SettingsTab, MenuPage, UVec2)>>,
+    multiplayer: Option<Res<PvpStatus>>,
+    address: Res<AddressDraft>,
+    mut focus: ResMut<MenuFocus>,
+    mut previous_layout: Local<Option<(MenuPage, SettingsTab, MenuPage, UVec2, LobbyControls)>>,
 ) {
     let viewport = windows.single().map_or(DESIGN_VIEWPORT, |window| {
         Vec2::new(window.width(), window.height())
     });
+    let lobby = LobbyControls::for_page(state.page, multiplayer.as_deref());
     let layout = (
         state.page,
         state.tab,
         state.return_page,
         viewport.round().as_uvec2(),
+        lobby,
     );
     // 草稿和保存提示只改变文字，不应重建导致 ScrollPosition、悬停与拖动状态丢失。
     if *previous_layout == Some(layout) && (state.page == MenuPage::Hidden || !roots.is_empty()) {
         return;
+    }
+    if state.page == MenuPage::Multiplayer
+        && previous_layout.is_some_and(|previous| previous.4 != lobby)
+    {
+        // 联机状态变更可能移除旧按钮，焦点回到本页首项。
+        focus.index = 0;
     }
     *previous_layout = Some(layout);
     for entity in &roots {
@@ -62,7 +78,14 @@ pub(super) fn rebuild_page(
         return;
     }
     // 高度变化也重建，固定菜单的内容预算不能沿用此前较高窗口的缩放。
-    commands.spawn_scene(page_scene(&theme, &state, &draft, viewport));
+    commands.spawn_scene(page_scene(
+        &theme,
+        &state,
+        &draft,
+        viewport,
+        lobby,
+        &address.value,
+    ));
 }
 
 /// 实际页面与无窗口布局回归共用同一 BSN 树，避免测试复制出不同的排版。
@@ -71,10 +94,17 @@ pub(super) fn page_scene(
     state: &MenuState,
     draft: &SettingsDraft,
     viewport: Vec2,
+    lobby: LobbyControls,
+    address: &str,
 ) -> impl Scene + use<> {
     let theme = if matches!(
         state.page,
-        MenuPage::Main | MenuPage::Pause | MenuPage::Help
+        MenuPage::Main
+            | MenuPage::Pause
+            | MenuPage::Help
+            | MenuPage::Multiplayer
+            | MenuPage::MultiplayerPause
+            | MenuPage::MultiplayerResult
     ) {
         theme.for_fixed_menu(viewport)
     } else {
@@ -86,6 +116,9 @@ pub(super) fn page_scene(
         MenuPage::Pause => Box::new(main_page(&theme, true)),
         MenuPage::Settings => Box::new(settings_page(&theme, &state, &draft, compact)),
         MenuPage::Help => Box::new(help_page(&theme)),
+        MenuPage::Multiplayer => Box::new(multiplayer::lobby_page(&theme, lobby, address)),
+        MenuPage::MultiplayerPause => Box::new(multiplayer::pause_page(&theme)),
+        MenuPage::MultiplayerResult => Box::new(multiplayer::result_page(&theme, lobby)),
         MenuPage::Hidden => unreachable!(),
     };
     // 句柄作为现成组件写入 BSN，spawn_scene 不依赖异步加载任务，旧页面不会复活。
@@ -100,7 +133,8 @@ pub(super) fn page_scene(
             min_height: px(0),
             flex_direction: FlexDirection::Column,
         }
-        BackgroundColor({if state.page == MenuPage::Pause {
+        BackgroundColor({if matches!(state.page,
+            MenuPage::Pause | MenuPage::MultiplayerPause | MenuPage::MultiplayerResult) {
                     Color::srgba(0.06, 0.10, 0.15, 0.68)
                 } else {
                     Color::NONE
@@ -152,13 +186,22 @@ pub(super) fn main_page(theme: &UiTheme, paused: bool) -> impl Scene + use<> {
     } else {
         "Move, jump and interact."
     };
-    let placeholders: Box<dyn SceneList> = if paused {
+    let continue_placeholder: Box<dyn SceneList> = if paused {
         Box::new(bsn_list! {})
     } else {
         Box::new(bsn_list! {
             @placeholder_row(theme, "Continue", true)
+        })
+    };
+    let session_end: Box<dyn SceneList> = if paused {
+        Box::new(bsn_list! {
+            @fixed_menu_button(theme, last_title, "<", last_action, 3)
+        })
+    } else {
+        Box::new(bsn_list! {
+            @fixed_menu_button(theme, "Multiplayer", "+", UiAction::OpenMultiplayer, 3)
             --
-            @placeholder_row(theme, "Multiplayer", true)
+            @fixed_menu_button(theme, last_title, "<", last_action, 4)
         })
     };
     bsn! {
@@ -181,13 +224,13 @@ pub(super) fn main_page(theme: &UiTheme, paused: bool) -> impl Scene + use<> {
                 Children [
                     @fixed_menu_button(theme, first_title, ">", first_action, 0)
                     --
-                    {placeholders}
+                    {continue_placeholder}
                     --
                     @fixed_menu_button(theme, "Settings", "+", UiAction::OpenSettings, 1)
                     --
                     @fixed_menu_button(theme, "How to Play", "?", UiAction::OpenHelp, 2)
                     --
-                    @fixed_menu_button(theme, last_title, "<", last_action, 3)
+                    {session_end}
                 ]
                 --
                 Name("Main menu session status")

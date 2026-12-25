@@ -223,6 +223,8 @@ mod test_support {
                 state,
                 &SettingsDraft::default(),
                 size.as_vec2(),
+                multiplayer::LobbyControls::default(),
+                &multiplayer::AddressDraft::default().value,
             ))
             .unwrap()
             .id();
@@ -378,7 +380,12 @@ mod page_layout_tests {
             UVec2::new(1280, 720),
             UVec2::new(1920, 1080),
         ] {
-            for page in [MenuPage::Main, MenuPage::Pause, MenuPage::Help] {
+            for (page, expected_buttons) in [
+                (MenuPage::Main, 5),
+                (MenuPage::Pause, 4),
+                (MenuPage::Help, 1),
+                (MenuPage::Multiplayer, 4),
+            ] {
                 let mut app = page_layout_app(size, page);
                 let world = app.world_mut();
                 let root_children = world
@@ -401,7 +408,11 @@ mod page_layout_tests {
                         (button.action, node.size(), node_rect(node, transform))
                     })
                     .collect();
-                assert_eq!(buttons.len(), if page == MenuPage::Help { 1 } else { 4 });
+                assert_eq!(
+                    buttons.len(),
+                    expected_buttons,
+                    "Wrong button count: {page:?}"
+                );
                 for (action, dimensions, rect) in buttons {
                     assert!(dimensions.x > 0.0 && dimensions.y > 0.0);
                     assert!(
@@ -1003,7 +1014,7 @@ mod page_refresh_tests {
             .unwrap()
     }
 
-    fn sensitivity_key(
+    fn editable_key(
         app: &mut App,
         code: KeyCode,
         key: bevy::input::keyboard::Key,
@@ -1056,7 +1067,7 @@ mod page_refresh_tests {
             .unwrap()
             .queue_edit(TextEdit::SelectAll);
         app.update();
-        sensitivity_key(
+        editable_key(
             &mut app,
             KeyCode::Digit1,
             Key::Character("1.234".into()),
@@ -1072,11 +1083,11 @@ mod page_refresh_tests {
             (KeyCode::ArrowLeft, Key::ArrowLeft),
             (KeyCode::ArrowDown, Key::ArrowDown),
         ] {
-            sensitivity_key(&mut app, code, key, None);
+            editable_key(&mut app, code, key, None);
             assert_eq!(app.world().resource::<MenuFocus>().index, 5);
             assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
         }
-        sensitivity_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        editable_key(&mut app, KeyCode::Enter, Key::Enter, None);
         assert_ne!(app.world().resource::<InputFocus>().get(), Some(input));
         assert_eq!(
             app.world()
@@ -1095,12 +1106,66 @@ mod page_refresh_tests {
             crate::settings::DEFAULT_MOUSE_SENSITIVITY
         );
         request_action(&mut app, UiAction::EditSensitivity);
-        sensitivity_key(&mut app, KeyCode::Escape, Key::Escape, None);
+        editable_key(&mut app, KeyCode::Escape, Key::Escape, None);
         assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Main);
         assert_eq!(
             app.world().resource::<SettingsDraft>(),
             &SettingsDraft::default()
         );
+    }
+
+    #[test]
+    fn multiplayer_address_uses_native_text_entry_enter_and_escape() {
+        use crate::hide_and_seek::PvpMenuCommand;
+        use bevy::{
+            input::keyboard::Key,
+            input_focus::InputFocus,
+            text::{EditableText, TextEdit},
+        };
+
+        let mut app = live_settings_app();
+        request_action(&mut app, UiAction::Back);
+        request_action(&mut app, UiAction::OpenMultiplayer);
+        let input = app
+            .world_mut()
+            .query_filtered::<Entity, With<multiplayer::AddressInput>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().resource_mut::<MenuFocus>().index = 1;
+        editable_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+        app.world_mut()
+            .get_mut::<EditableText>(input)
+            .unwrap()
+            .queue_edit(TextEdit::SelectAll);
+        app.update();
+        let address = "192.168.1.24:15759";
+        editable_key(
+            &mut app,
+            KeyCode::Digit1,
+            Key::Character(address.into()),
+            Some(address),
+        );
+        editable_key(&mut app, KeyCode::ArrowDown, Key::ArrowDown, None);
+        assert_eq!(app.world().resource::<MenuFocus>().index, 1);
+        editable_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        assert!(
+            matches!(app.world_mut().resource_mut::<Messages<PvpMenuCommand>>().drain().next(),
+            Some(PvpMenuCommand::Join(entered)) if entered == address)
+        );
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+
+        request_action(&mut app, UiAction::EditMultiplayerAddress);
+        editable_key(&mut app, KeyCode::Escape, Key::Escape, None);
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Main);
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+        assert!(matches!(
+            app.world_mut()
+                .resource_mut::<Messages<PvpMenuCommand>>()
+                .drain()
+                .next(),
+            Some(PvpMenuCommand::Leave)
+        ));
     }
 
     #[test]
@@ -1134,7 +1199,7 @@ mod page_refresh_tests {
         );
 
         // 第一次 Enter 属于原生组合输入，不能提交旧草稿或中断尚未到达的 Commit。
-        sensitivity_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        editable_key(&mut app, KeyCode::Enter, Key::Enter, None);
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
         assert!(
             app.world()
@@ -1165,7 +1230,7 @@ mod page_refresh_tests {
                 .to_string(),
             "2.00"
         );
-        sensitivity_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        editable_key(&mut app, KeyCode::Enter, Key::Enter, None);
         assert_ne!(app.world().resource::<InputFocus>().get(), Some(input));
         assert_eq!(
             app.world()
@@ -1620,7 +1685,7 @@ mod page_refresh_tests {
         assert!(camera.invert_y);
         request_action(&mut app, UiAction::EditSensitivity);
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
-        sensitivity_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        editable_key(&mut app, KeyCode::Enter, Key::Enter, None);
         assert_ne!(app.world().resource::<InputFocus>().get(), Some(input));
         request_action(&mut app, UiAction::Adjust(SettingKey::InvertY, 1));
         request_action(&mut app, UiAction::ApplySettings);
@@ -1901,7 +1966,9 @@ mod page_refresh_tests {
         let theme = layout_theme(&mut app);
         app.insert_resource(theme)
             .init_resource::<MenuState>()
+            .init_resource::<MenuFocus>()
             .init_resource::<SettingsDraft>()
+            .init_resource::<multiplayer::AddressDraft>()
             .add_systems(Update, rebuild_page);
         let window = app
             .world_mut()
@@ -1994,6 +2061,7 @@ mod page_structure_tests {
                 UiAction::StartGame,
                 UiAction::OpenSettings,
                 UiAction::OpenHelp,
+                UiAction::OpenMultiplayer,
                 UiAction::Quit
             ]
         );
@@ -2111,6 +2179,7 @@ mod page_structure_tests {
                 ..default()
             })
             .init_resource::<SettingsDraft>()
+            .init_resource::<multiplayer::AddressDraft>()
             .insert_resource(MenuFocus { index: 5 })
             .insert_resource(MenuInputSource::Navigation)
             .init_resource::<crate::audio::AudioPreview>()
@@ -2221,6 +2290,148 @@ mod page_structure_tests {
                 BorderColor::all(CREAM)
             );
         }
+    }
+}
+
+mod multiplayer_tests {
+    use super::{test_support::*, *};
+    use crate::{
+        game_flow::AppState,
+        hide_and_seek::{PvpMenuCommand, PvpPhase, PvpRole, PvpStatus},
+    };
+
+    fn menu_actions(app: &mut App) -> Vec<UiAction> {
+        let mut actions: Vec<_> = app
+            .world_mut()
+            .query::<&MenuButton>()
+            .iter(app.world())
+            .map(|button| (button.index, button.action))
+            .collect();
+        actions.sort_by_key(|(index, _)| *index);
+        actions.into_iter().map(|(_, action)| action).collect()
+    }
+
+    #[test]
+    fn multiplayer_menu_submits_address_and_only_host_has_round_controls() {
+        let mut app = menu_app_with(|app| {
+            app.init_resource::<PvpStatus>();
+        });
+        request(&mut app, UiAction::OpenMultiplayer);
+        assert_eq!(
+            app.world().resource::<MenuState>().page,
+            MenuPage::Multiplayer
+        );
+        assert_eq!(
+            menu_actions(&mut app),
+            [
+                UiAction::HostMultiplayer,
+                UiAction::EditMultiplayerAddress,
+                UiAction::JoinMultiplayer,
+                UiAction::Back,
+            ]
+        );
+        app.world_mut()
+            .resource_mut::<multiplayer::AddressDraft>()
+            .value = " 192.168.1.2:15759 ".into();
+        request(&mut app, UiAction::JoinMultiplayer);
+        assert!(matches!(
+            app.world_mut().resource_mut::<Messages<PvpMenuCommand>>().drain().next(),
+            Some(PvpMenuCommand::Join(address)) if address == "192.168.1.2:15759"
+        ));
+
+        *app.world_mut().resource_mut::<PvpStatus>() = PvpStatus {
+            active: true,
+            connected: true,
+            role: Some(PvpRole::Hider),
+            ..default()
+        };
+        app.update();
+        assert_eq!(menu_actions(&mut app), [UiAction::LeaveMultiplayer]);
+        app.world_mut().resource_mut::<PvpStatus>().is_host = true;
+        app.update();
+        assert_eq!(
+            menu_actions(&mut app),
+            [
+                UiAction::StartMultiplayerRound,
+                UiAction::SwapMultiplayerRoles,
+                UiAction::LeaveMultiplayer,
+            ]
+        );
+    }
+
+    #[test]
+    fn multiplayer_menu_does_not_pause_shared_time_and_results_replace_local_menu() {
+        let mut app = menu_app_with(|app| {
+            app.init_resource::<PvpStatus>();
+        });
+        *app.world_mut().resource_mut::<PvpStatus>() = PvpStatus {
+            active: true,
+            connected: true,
+            is_host: true,
+            role: Some(PvpRole::Catcher),
+            phase: PvpPhase::Preparing,
+            seconds_left: 10,
+            ..default()
+        };
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Running);
+        app.update();
+        let round_hud = app
+            .world_mut()
+            .query::<(&Name, &BackgroundColor)>()
+            .iter(app.world())
+            .find_map(|(name, background)| {
+                (name.as_str() == "Hide and seek round HUD").then_some(background.0)
+            });
+        assert_eq!(round_hud, Some(INK));
+
+        request(&mut app, UiAction::Back);
+        assert_eq!(
+            app.world().resource::<MenuState>().page,
+            MenuPage::MultiplayerPause
+        );
+        let world = app.world_mut();
+        let round_cover = world
+            .query::<(&Name, &BackgroundColor, &GlobalZIndex)>()
+            .iter(world)
+            .find_map(|(name, background, z)| {
+                (name.as_str() == "Hide and seek round HUD").then_some((background.0, z.0))
+            });
+        let menu_z = world
+            .query_filtered::<&GlobalZIndex, With<MenuRoot>>()
+            .single(world)
+            .unwrap()
+            .0;
+        assert!(round_cover.is_some_and(|(background, z)| background == INK && z < menu_z));
+        assert_eq!(
+            *app.world().resource::<State<AppState>>().get(),
+            AppState::Running
+        );
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+        request(&mut app, UiAction::Resume);
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Hidden);
+
+        request(&mut app, UiAction::Back);
+        let mut status = app.world_mut().resource_mut::<PvpStatus>();
+        status.phase = PvpPhase::Finished;
+        status.winner = Some(PvpRole::Hider);
+        app.update();
+        assert_eq!(
+            app.world().resource::<MenuState>().page,
+            MenuPage::MultiplayerResult
+        );
+        assert_eq!(
+            menu_actions(&mut app),
+            [
+                UiAction::StartMultiplayerRound,
+                UiAction::SwapMultiplayerRoles,
+                UiAction::LeaveMultiplayer,
+            ]
+        );
+        app.world_mut().resource_mut::<PvpStatus>().phase = PvpPhase::Preparing;
+        app.update();
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Hidden);
     }
 }
 

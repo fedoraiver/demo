@@ -30,7 +30,8 @@
 | **MENU-01.appearance** | 待实现 | 用图像基线验证 `Grey-boxing`、纯色背景、按钮与纸张面板、页脚键帽和说明可见。 |
 | **MENU-02.keyboard_navigation** | 脚本 | 用方向键导航，观察焦点和导航输入来源变化，再用 Enter 进入帮助并用 Esc 返回。 |
 | **MENU-02.mouse_help_and_back** | 脚本 | 点击 `How to Play` 后进入帮助，捕获 `help.png`，并通过鼠标点击 Back 返回主菜单。 |
-| **MENU-02.focus_and_placeholders** | 待实现 | 检查 Enter 长按与手柄导航、全部按钮悬停和静止光标下的焦点保持、`Continue` 与 `Multiplayer` 占位项不触发操作，以及帮助卡片、键位和两种返回操作。 |
+| **MENU-02.multiplayer_entry** | 脚本 | 点击 `Multiplayer` 后核对建房、地址输入和加入控件，捕获 `multiplayer.png`。创建房间后确认进入等待状态，点击 Leave 返回主菜单。 |
+| **MENU-02.focus_and_placeholders** | 待实现 | 检查 Enter 长按与手柄导航、全部按钮悬停和静止光标下的焦点保持、`Continue` 占位项的交互边界，以及帮助卡片、键位和两种返回操作。 |
 | **MENU-05.layout_and_scroll** | 待实现 | 用布局和图像验证主菜单、帮助和暂停无重叠裁切且保持位置。设置页在溢出时支持滚轮、滑块、轨道和键盘聚焦滚动，分类栏、底部按钮及页脚位置保持。切页、返回或改变逻辑视口后核对滚动状态。 |
 | **MENU-07.start_game_scene** | 脚本 | 点击 `Start Game` 后进入运行状态，观察一名角色、三个方块及玩法相机，确认鼠标捕获且主菜单相机已清理。 |
 | **MENU-07.pause_input_isolation** | 脚本 | 在起跳后腾空时通过 Esc 进入暂停，核对逻辑光标的显示状态并捕获 `pause.png`。暂停时注入键鼠，核对角色、方块和镜头状态保持。 |

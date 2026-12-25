@@ -10,6 +10,7 @@ use crate::{
         spawn_keyboard_controller,
     },
     game_flow::AppState,
+    hide_and_seek::PvpStatus,
     item_interaction::{CarryGrip, Item, Pickable, item_body},
     physics::world_collision_layers,
     settings::PrototypeConfig,
@@ -36,8 +37,15 @@ impl Plugin for SceneAssemblyPlugin {
                 spawn_session.run_if(not(resource_exists::<State<AppState>>)),
             )
             // 仅新会话离开主菜单时生成；暂停恢复保留实体与现有物理状态。
-            .add_systems(OnExit(AppState::MainMenu), spawn_session);
+            .add_systems(
+                OnExit(AppState::MainMenu),
+                spawn_session.run_if(sandbox_requested),
+            );
     }
+}
+
+fn sandbox_requested(pvp: Option<Res<PvpStatus>>) -> bool {
+    pvp.as_ref().is_none_or(|status| !status.active)
 }
 
 fn spawn_session(

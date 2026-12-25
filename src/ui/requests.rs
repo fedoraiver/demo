@@ -4,9 +4,11 @@ use super::{navigation::MenuContext, *};
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
+    hide_and_seek::{PvpMenuCommand, PvpPhase, PvpStatus},
     settings::{GameSettings, SettingsDraft},
 };
 use bevy::{
+    ecs::system::SystemParam,
     input_focus::{FocusCause, InputFocus},
     prelude::*,
     settings::SaveSettingsSync,
@@ -20,7 +22,8 @@ pub(super) fn register(app: &mut App) {
         PreUpdate,
         handle_requests
             .after(EnhancedInputSystems::Trigger)
-            .after(super::sensitivity::apply_pending_input),
+            .after(super::sensitivity::apply_pending_input)
+            .after(super::multiplayer::apply_pending_address),
     );
 }
 
@@ -29,6 +32,14 @@ fn open_page(menu: &mut MenuState, focus: &mut MenuFocus, page: MenuPage) {
     menu.page = page;
     menu.status = None;
     focus.index = 0;
+}
+
+#[derive(SystemParam)]
+struct MultiplayerRequests<'w, 's> {
+    status: Option<Res<'w, PvpStatus>>,
+    address: Res<'w, multiplayer::AddressDraft>,
+    inputs: Query<'w, 's, (Entity, &'static EditableText), With<multiplayer::AddressInput>>,
+    commands: MessageWriter<'w, PvpMenuCommand>,
 }
 
 /// 每帧只消费一项语义请求，避免鼠标与确认键同时激活，或旧页面动作穿过页面切换。
@@ -47,6 +58,7 @@ fn handle_requests(
     mut input_focus: ResMut<InputFocus>,
     sensitivity_inputs: Query<(Entity, &super::sensitivity::SensitivityInput, &EditableText)>,
     mut sensitivity_slider_edit: Local<Option<String>>,
+    mut multiplayer: MultiplayerRequests,
 ) {
     let mut actions = requests.read().map(|request| request.action);
     let action = actions.next();
@@ -97,6 +109,64 @@ fn handle_requests(
         UiAction::StartGame if menu.page == MenuPage::Main => {
             app_state.set_if_different(AppState::Running)
         }
+        UiAction::OpenMultiplayer if menu.page == MenuPage::Main => {
+            open_page(&mut menu, &mut focus, MenuPage::Multiplayer);
+        }
+        UiAction::HostMultiplayer if menu.page == MenuPage::Multiplayer => {
+            input_focus.clear();
+            menu.status = None;
+            multiplayer.commands.write(PvpMenuCommand::Host);
+        }
+        UiAction::EditMultiplayerAddress if menu.page == MenuPage::Multiplayer => {
+            if let Ok((entity, _)) = multiplayer.inputs.single() {
+                input_focus.set(entity, FocusCause::Navigated);
+            }
+        }
+        UiAction::JoinMultiplayer if menu.page == MenuPage::Multiplayer => {
+            if multiplayer
+                .inputs
+                .iter()
+                .any(|(_, text)| text.is_composing() || text.pending_paste.is_some())
+            {
+                return;
+            }
+            let address = multiplayer.address.value.trim();
+            if address.is_empty() {
+                menu.status = Some("Enter the host's IP address.".into());
+                return;
+            }
+            input_focus.clear();
+            menu.status = None;
+            multiplayer
+                .commands
+                .write(PvpMenuCommand::Join(address.into()));
+        }
+        UiAction::SwapMultiplayerRoles | UiAction::StartMultiplayerRound
+            if matches!(
+                menu.page,
+                MenuPage::Multiplayer | MenuPage::MultiplayerResult
+            ) =>
+        {
+            let command = if action == UiAction::SwapMultiplayerRoles {
+                PvpMenuCommand::SwapRoles
+            } else {
+                PvpMenuCommand::StartRound
+            };
+            multiplayer.commands.write(command);
+        }
+        UiAction::LeaveMultiplayer
+            if matches!(
+                menu.page,
+                MenuPage::Multiplayer | MenuPage::MultiplayerPause | MenuPage::MultiplayerResult
+            ) =>
+        {
+            multiplayer.commands.write(PvpMenuCommand::Leave);
+            if menu.page == MenuPage::Multiplayer {
+                input_focus.clear();
+                open_page(&mut menu, &mut focus, MenuPage::Main);
+            }
+            cue = SoundCue::MenuCancel;
+        }
         UiAction::OpenSettings if matches!(menu.page, MenuPage::Main | MenuPage::Pause) => {
             *draft = SettingsDraft::from_settings(&settings);
             menu.tab = SettingsTab::Graphics;
@@ -112,14 +182,40 @@ fn handle_requests(
             app_state.set_if_different(AppState::Running);
             cue = SoundCue::MenuCancel;
         }
+        UiAction::Resume if menu.page == MenuPage::MultiplayerPause => {
+            open_page(&mut menu, &mut focus, MenuPage::Hidden);
+            cue = SoundCue::MenuCancel;
+        }
         UiAction::ReturnToMenu if menu.page == MenuPage::Pause => {
             app_state.set_if_different(AppState::MainMenu);
             cue = SoundCue::MenuCancel;
         }
         UiAction::Back => match menu.page {
-            MenuPage::Hidden => app_state.set_if_different(AppState::Paused),
+            MenuPage::Hidden => {
+                if let Some(status) = &multiplayer.status
+                    && status.active
+                {
+                    if matches!(status.phase, PvpPhase::Preparing | PvpPhase::Chasing) {
+                        open_page(&mut menu, &mut focus, MenuPage::MultiplayerPause);
+                    } else {
+                        return;
+                    }
+                } else {
+                    app_state.set_if_different(AppState::Paused);
+                }
+            }
             MenuPage::Pause => {
                 app_state.set_if_different(AppState::Running);
+                cue = SoundCue::MenuCancel;
+            }
+            MenuPage::MultiplayerPause => {
+                open_page(&mut menu, &mut focus, MenuPage::Hidden);
+                cue = SoundCue::MenuCancel;
+            }
+            MenuPage::Multiplayer => {
+                multiplayer.commands.write(PvpMenuCommand::Leave);
+                input_focus.clear();
+                open_page(&mut menu, &mut focus, MenuPage::Main);
                 cue = SoundCue::MenuCancel;
             }
             MenuPage::Settings | MenuPage::Help => {
@@ -129,7 +225,7 @@ fn handle_requests(
                 focus.index = 0;
                 cue = SoundCue::MenuCancel;
             }
-            MenuPage::Main => return,
+            MenuPage::Main | MenuPage::MultiplayerResult => return,
         },
         UiAction::SelectTab(tab) if menu.page == MenuPage::Settings => {
             if menu.tab == tab {

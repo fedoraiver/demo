@@ -128,7 +128,9 @@ pub(super) fn pointer_interaction(
                 // 原生 PointerFocus 已给数字框聚焦；不重复排队，以免吞掉紧接着的 Enter。
                 if !matches!(
                     button.action,
-                    UiAction::Adjust(_, 0) | UiAction::EditSensitivity
+                    UiAction::Adjust(_, 0)
+                        | UiAction::EditSensitivity
+                        | UiAction::EditMultiplayerAddress
                 ) {
                     requests.write(UiRequest {
                         action: button.action,

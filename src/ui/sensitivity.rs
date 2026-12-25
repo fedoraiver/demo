@@ -8,7 +8,6 @@ use bevy::{
     ui_widgets::ImeSystems,
 };
 use bevy::{
-    input::InputSystems,
     input_focus::{InputFocus, InputFocusSystems, tab_navigation::TabIndex},
     text::{
         EditableText, EditableTextSystems, FontSourceTemplate, TextCursorStyle, TextEdit,
@@ -17,7 +16,6 @@ use bevy::{
     ui_widgets::{SelectAllOnFocus, TextInput},
     window::PrimaryWindow,
 };
-use bevy_enhanced_input::prelude::EnhancedInputSystems;
 
 /// 输入节点保留上一帧实际焦点，失焦后才规范文本，避免每帧覆写未完成编辑。
 #[derive(Component, Clone, Default)]
@@ -25,25 +23,11 @@ pub(super) struct SensitivityInput {
     pub was_focused: bool,
 }
 
-/// 在原生输入分发前记录编辑归属，避免同帧焦点变化让菜单动作穿透。
-#[derive(Resource, Default)]
-pub(super) struct SensitivityEditing {
-    pub active: bool,
-}
-
 pub(super) const INPUT_ERROR: &str = "Enter a mouse sensitivity from 0.01 to 10.00.";
 
 pub(super) fn register(app: &mut App) {
     app.init_resource::<InputFocus>()
-        .init_resource::<SensitivityEditing>()
         .add_observer(on_text_change)
-        .add_systems(
-            PreUpdate,
-            capture_editing
-                .after(InputSystems)
-                .before(InputFocusSystems::Dispatch)
-                .before(EnhancedInputSystems::Prepare),
-        )
         .add_systems(
             PreUpdate,
             apply_pending_input
@@ -110,14 +94,6 @@ pub(super) fn sensitivity_row(theme: &UiTheme, draft: &SettingsDraft) -> impl Sc
             ]
         ]
     }
-}
-
-fn capture_editing(
-    focus: Res<InputFocus>,
-    inputs: Query<(), With<SensitivityInput>>,
-    mut editing: ResMut<SensitivityEditing>,
-) {
-    editing.active = focus.get().is_some_and(|entity| inputs.contains(entity));
 }
 
 fn on_text_change(

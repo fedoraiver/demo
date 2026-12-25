@@ -3,7 +3,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::{Character, CharacterIntent, CharacterMotion};
+use super::{Character, CharacterIntent, CharacterMotion, CharacterSpeedScale};
 use crate::{
     item_interaction::{HeldBy, HeldCollisionProxy},
     settings::PrototypeConfig,
@@ -91,11 +91,17 @@ pub(super) fn move_characters(
     time: Res<Time<Fixed>>,
     config: Res<PrototypeConfig>,
     mut characters: Query<
-        (Forces, &Transform, &CharacterIntent, &CharacterMotion),
+        (
+            Forces,
+            &Transform,
+            &CharacterIntent,
+            &CharacterMotion,
+            Option<&CharacterSpeedScale>,
+        ),
         With<Character>,
     >,
 ) {
-    for (mut forces, transform, intent, motion) in &mut characters {
+    for (mut forces, transform, intent, motion, speed) in &mut characters {
         let axes = intent.movement.clamp_length_max(1.0);
         // 空中松键保留惯性，地面松键使用较快的主动刹车。
         if !motion.grounded && axes == Vec2::ZERO {
@@ -108,7 +114,8 @@ pub(super) fn move_characters(
         } else {
             config.acceleration
         };
-        let target = transform.rotation * Vec3::new(axes.x, 0.0, -axes.y) * config.move_speed;
+        let speed = config.move_speed * speed.map_or(1.0, |speed| speed.factor);
+        let target = transform.rotation * Vec3::new(axes.x, 0.0, -axes.y) * speed;
         let velocity = forces.linear_velocity();
         let horizontal = Vec3::new(velocity.x, 0.0, velocity.z);
         let acceleration = ((target - horizontal) / time.delta_secs()).clamp_length_max(limit);

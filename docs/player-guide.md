@@ -22,7 +22,7 @@
 
 | 页面 | 可用功能 | `Coming Soon` 占位 |
 | --- | --- | --- |
-| 主菜单 | Start Game、Settings、How to Play、Quit | Continue、Multiplayer |
+| 主菜单 | Start Game、Settings、How to Play、Multiplayer、Quit | Continue |
 | Graphics | Frame Rate Limit | Window Mode、Resolution、VSync、Shadow Quality、Anti-Aliasing、View Distance |
 | Audio | Master Volume、UI Volume | Music Volume |
 | Controls | Mouse Sensitivity、Invert Camera Y | Rebind Keys |
@@ -59,6 +59,21 @@ Windows 与 macOS 的游戏内容区按初始逻辑尺寸 `1280×720` 启动。�
 角色能够推动自由方块，也会受到外力影响。拿起物品后，若对齐路径持续受阻，箱体会自动释放；安全对齐后，箱体随人物稳定移动与转向。直走时手持箱与其他物体碰撞，人物和箱体作为整体响应并保持持握。转身路径被阻挡时，箱体在转动前的安全位置自动释放，视角继续转动。
 
 手动和自动释放均保留实际位置与速度，箱体可继续滑动、翻滚和落地。人物可持箱移动和跳跃。
+
+## 局域网躲猫猫
+
+在同一局域网启动两个游戏实例，从主菜单打开 `Multiplayer`。一方选择 `Host on LAN`，另一方输入房主的 IPv4 地址并选择 `Join`。同一台电脑双开时用 `127.0.0.1`。默认使用 UDP `15759`，也可在地址末尾指定端口。房主可以用 `Swap Roles` 交换抓方和躲方，再选择 `Start Round`。
+
+Windows 上已有一个实例运行时，在仓库根目录另开 PowerShell，直接启动已构建的程序。这样可避开 Cargo 尝试替换正在运行的 `demo.exe` 导致的 `os error 5`。`BEVY_ASSET_ROOT` 保证直接启动也从仓库读取资源。
+
+```powershell
+$env:BEVY_ASSET_ROOT = (Get-Location).Path
+& .\target\debug\demo.exe
+```
+
+准备阶段持续 10 秒。躲方可移动、跳跃和投掷胶水，抓方在起点看倒计时。随后进入 90 秒追躲。抓方碰到躲方即胜，追躲时间用完则躲方胜。躲方按 `Q` 朝准星方向扔胶水，每轮 3 次。双方踩到胶水都会减速，离开后恢复。胶水保留至回合结束。
+
+按 Esc 打开本机回合菜单，双方的回合倒计时继续。本机双开时，切回失焦过的游戏窗口可按 F3 重新捕获鼠标。参加者离开时结束该回合，并给另一方显示提示。房主可从结果页选择 `Play Again`，或用 `Swap Roles` 换边后重开。重开会清理胶水，并把双方送回出生点。
 
 ## 灰盒场景
 

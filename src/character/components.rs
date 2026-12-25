@@ -38,3 +38,15 @@ pub struct CharacterIntent {
 pub struct CharacterMotion {
     pub grounded: bool,
 }
+
+/// 作用于水平目标速度的临时倍率，未安装倍率的角色使用基础速度。
+#[derive(Component)]
+pub(crate) struct CharacterSpeedScale {
+    pub factor: f32,
+}
+
+impl Default for CharacterSpeedScale {
+    fn default() -> Self {
+        Self { factor: 1.0 }
+    }
+}

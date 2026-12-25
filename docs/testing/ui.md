@@ -6,7 +6,7 @@
 
 菜单回归只使用最小 `App / World`、必要的状态／输入插件和 BSN 实体树，不安装窗口后端或渲染器。UI fixture 显式安装第三方 `EnhancedInputPlugin`，通过与 `GameUiPlugin` 共用的普通注册函数安装菜单生命周期、真实输入与页面，不依赖 `FirstPersonPlugin`。跨功能 fixture 显式安装所需项目 Plugin；需要状态时安装 `GameFlowPlugin` 并进入运行状态，没有应用状态时复用 `game_flow::configure_feature_order`，不补跑系统代替实际调度。应覆盖：
 
-- 页面只暴露可用的 `MenuButton` 动作，导航序号连续；`Continue`、`Multiplayer` 和所有 `Coming Soon` 设置不进入焦点或业务动作列表。
+- 页面只暴露可用的 `MenuButton` 动作，导航序号连续，`Continue` 和 `Coming Soon` 设置不进入焦点或业务动作列表，`Multiplayer` 进入联机页。
 - 菜单动作使用真实 Enhanced Input 绑定，长按确认／返回不重复执行；鼠标和键盘请求进入同一消费入口，页面切换后旧请求不穿透。
 - 原生 Picking 与 Button 的实际链路覆盖主键同帧按下／释放、文字子节点命中、右键／中键、取消后再次按键及重建旧目标；只接受主键菜单动作，音量滑条同帧完整点击仍采样并结束，其他指针键不改变主键高亮或执行请求。按钮取得原生焦点后，Space 只产生未消费的原生 `Activate`，Enter 仍只经 Enhanced Input 执行一次。
 - 文字测量、按钮移入／移出、输入来源切换与重建后的焦点按 [文字布局与高亮回归](#文字布局与高亮回归) 检查。

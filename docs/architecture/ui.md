@@ -14,7 +14,9 @@
 
 灵敏度数字框用 `TextInput` 和 `EditableText` 处理原生输入。分发前记录编辑焦点，编辑时方向键留给文本光标。当前数字框的待处理编辑先于菜单请求应用，同帧输入与 Enter 一起提交。数字框与滑条共用草稿，在本帧布局前同步。失焦规范化等待原生文本编辑完成，再将合法值显示为两位小数。
 
-`Continue`、`Multiplayer` 和未实现设置项只声明灰色 `Coming Soon` 展示节点，不包含 `Button`、`MenuButton` 或业务动作，因而不会进入鼠标行为或键盘焦点列表。菜单行为与占位说明见 [玩家指南](../player-guide.md#菜单与占位功能)。
+`Continue` 和未实现设置项只声明灰色 `Coming Soon` 展示节点，不包含 `Button`、`MenuButton` 或业务动作，因而不会进入鼠标行为或键盘焦点列表。菜单行为与占位说明见 [玩家指南](../player-guide.md#菜单与占位功能)。
+
+`Multiplayer` 页面使用原生文本控件输入地址，并把建房、加入、交换角色、开局和离开转换为 `PvpMenuCommand`。页面和 HUD 读取 `PvpStatus`。联机回合内的 Esc 只切换本机菜单，应用保持 `Running`，让房主模拟和共享时钟继续推进。
 
 ## 菜单高亮
 

@@ -1,6 +1,7 @@
 //! F3 切换鼠标捕获状态，并在检查器启用时同步输入归属。
 
 use super::*;
+use crate::{hide_and_seek::PvpStatus, ui::MenuState};
 #[cfg(feature = "inspector")]
 use bevy_inspector_egui::bevy_egui::egui;
 
@@ -29,7 +30,12 @@ pub(super) fn sync_mouse_capture(
         With<PrimaryEguiContext>,
     >,
     app_state: Option<Res<State<AppState>>>,
+    pvp: Option<Res<PvpStatus>>,
+    menu: Option<Res<MenuState>>,
 ) {
+    let pvp_blocked = pvp
+        .as_ref()
+        .is_some_and(|status| status.blocks_input(menu.as_deref()));
     let running = app_state
         .as_ref()
         .is_none_or(|state| *state.get() == AppState::Running);
@@ -79,7 +85,8 @@ pub(super) fn sync_mouse_capture(
         }
         state.target_available = available;
         let before = state.active;
-        let reason = if !running {
+        let was_pvp_blocked = std::mem::replace(&mut state.pvp_blocked, pvp_blocked);
+        let reason = if pvp_blocked || !running {
             state.active = false;
             "menu_open"
         } else if !available {
@@ -95,7 +102,7 @@ pub(super) fn sync_mouse_capture(
             // F3 须在玩法动作准备前处理，即使玩法输入已停用也能恢复捕获。
             state.active = !state.active;
             "capture_toggle"
-        } else if !state.initialized {
+        } else if !state.initialized || was_pvp_blocked {
             state.active = true;
             "initialization"
         } else {
