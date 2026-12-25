@@ -13,6 +13,23 @@
 
 项目使用 Rust 原生 `#[test]` 与 Cargo。Bevy 测试以最小 `App` / `World` 和手动时间构造必要环境。应用验收脚本和音频管线使用 Python `unittest`。按变更选择有意义的层级，无需每项变更覆盖全部层级。
 
+## 无窗口测试入口
+
+| 要验证的行为 | 最小入口 |
+| --- | --- |
+| 计算结果或边界值 | 直接调用纯函数。 |
+| 组件装配或实体关系 | 在 `World` 中创建实体并检查组件或关系。 |
+| 一个系统执行一次的结果 | 用 `run_system_once` 或 `run_system_once_with`，见[设置测试](../../src/settings/tests.rs)。 |
+| 跨次保留 `Local`、变更检测基线或消息游标 | 复用[已注册的系统](../bevy_ecs/systems.md#按需运行-system)或同一个 `Schedule`。 |
+| 系统顺序、运行条件或延迟命令的可见性 | 运行[实际装配的调度](../bevy_ecs/scheduling.md#schedule-与-deferred-commands)。 |
+| 插件交互或跨帧行为 | 在最小 `App` 中安装必要插件，用手动时间推进 `app.update()`。 |
+
+验证业务行为时可直接提供意图。验证按键映射，或从设备输入到焦点变化、指针捕获的完整链路时，保留实际输入插件和绑定，从输入消息开始驱动。
+
+在结果应当可见时先断言，再按需推进下一帧。[持箱转向测试](item_interaction.md#避免测试掩盖帧间错位)在 `app.update()` 返回后立即检查姿态，补跑固定步会掩盖错位。[菜单测试](../../src/ui/tests.rs)先检查从设置返回后仍处于暂停页，再推进一帧，确认残留的 `Back` 请求没有触发继续游戏。
+
+怀疑系统依赖偶然的执行顺序时，可在启用 `bevy_ecs` 的 `debug` feature 后，用不同的 [`ScheduleBuildSettings::shuffle_seed`](https://github.com/bevyengine/bevy/blob/a0577b5c6a7b208719dd761c5c6a7a539e472a97/crates/bevy_ecs/src/schedule/schedule.rs#L1869-L1888) 构建调度。打乱顺序时仍保留显式依赖，自动插入的 `ApplyDeferred` 同步点也会限制可尝试的顺序。记录失败种子有助于在单线程执行器中复查，但相同种子不能保证多线程执行次序一致。
+
 ## Agent 验证边界
 
 用户自行启动普通游戏查看效果，见[运行说明](../../README.md#运行)。Agent 运行[验收脚本](app-acceptance.md#当前驱动范围)执行固定场景，也可进行[探索性应用验收](#探索性应用验收)。两种方式均使用无窗程序 `demo-acceptance`，通过 Bevy BRP 发送键鼠输入和获取离屏截图。禁止使用 computer-use 启动或操作游戏。
@@ -65,7 +82,7 @@ python -B scripts/acceptance/view.py
 python -B scripts/acceptance/session_log.py
 ```
 
-脚本串行运行，各自启动并关闭子进程。默认程序是 `target/debug/demo-acceptance.exe`（Windows）或 `target/debug/demo-acceptance`，可用 `--exe <path>` 指定。可用 `--port <number>` 指定本次子进程与驱动使用的 BRP 端口。条件等待上限默认 60 秒，由 `--timeout <seconds>` 调整。各类别报告、进程输出和 PNG 直接写入 `--output <directory>`，默认 `tmp/automation`。
+脚本串行运行，各自启动并关闭子进程。默认程序是 `target/debug/demo-acceptance.exe`（Windows）或 `target/debug/demo-acceptance`，可用 `--exe <path>` 指定。可用 `--port <number>` 指定本次子进程与驱动使用的 BRP 端口。每次条件等待和获取有效截图的时限默认为 60 秒，可用 `--timeout <seconds>` 调整。部分[视角验收](../../scripts/acceptance/view.py)条件单独指定了时限，优先使用各自的值。各类别报告、进程输出和 PNG 直接写入 `--output <directory>`，默认 `tmp/automation`。
 
 更新验收工具时，先运行 `cargo update -p bevy-acceptance-test` 刷新锁文件，再运行 `python -m pip install --force-reinstall -r scripts/acceptance/requirements.txt` 更新 Python 驱动。运行本节脚本验证本次解析的两个版本能配合运行。[依赖版本来源](../architecture/acceptance.md)
 
@@ -86,6 +103,8 @@ python -B scripts/acceptance/session_log.py
 脚本注入 Bevy 原生键鼠消息，通过业务状态断言结果，并在相关子项保存离屏截图作为证据。通用接口和数据路径见[验收接入](../architecture/acceptance.md)。
 
 正常收尾释放脚本持有的按键和鼠标按钮，再向逻辑主窗口发送关闭消息并等待退出。进入验收套件后，失败或中断时保留报告和已取得的证据，并在逻辑主窗口已确认时尝试正常关闭。需要终止仍在运行的子进程时，在会话记录中标记 `forced_termination`。正式日志路径从本次会话信息关联。[报告范围](app-acceptance.md#判定与证据) · [共用设置与恢复](#共用设置与恢复)
+
+### 验收工具的契约回归
 
 以下项目回归覆盖 BRP 读取业务资源与组件、待应用水平转角的读写，以及 Python 驱动的请求、证据处理、配置恢复和验收编号映射。原生消息输入、截图传输与 PNG 编码在 `bevy-acceptance-test` 自身的测试套件中覆盖。 [依赖锁定版本](../../Cargo.lock)
 
