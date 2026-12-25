@@ -8,11 +8,12 @@
 
 用 Issue 保留需要在对话之外查阅的目标、关键决定和验收结果。
 
-1. 修改代码、依赖或构建配置前，按涉及的功能、依赖或故障查找相关 Issue，搜索范围包括已关闭的工单。用户指定工单时，直接核对该工单的范围。
-2. 已有 Issue 覆盖改动目标或验收范围时，复用该 Issue 记录进展，当次完成的维护也适用。例如调整框架依赖或构建 feature 时，查找对应的集成、升级或迁移工单。已关闭的 Issue 用评论补充记录，保留关闭状态。
-3. 查无适用 Issue 时，为独立的新需求、需要保留复现或回归依据的缺陷，以及需要独立验收、协调推进或追溯关键决定的变更创建 Issue。用户明确要求跟踪时，按要求处理。
+1. 修改代码、依赖或构建配置前，按涉及的功能、依赖或故障查找相关 Issue，搜索范围包括已关闭的工单。例如调整框架依赖或构建 feature 时，查找对应的集成、升级或迁移工单。用户指定工单时，直接核对该工单的状态和范围。
+2. 只复用覆盖本次改动目标或验收范围的开放 Issue，在其中记录进展。当次完成的维护也适用。
+3. 已关闭的 Issue 仅供追溯，不重新打开，也不追加评论。跟进相关问题时，若没有覆盖该问题的开放 Issue，须新建 Issue。在新建或复用的开放 Issue 正文中引用原工单编号（如 `#123`），并说明两者的关系。
+4. 查无适用工单时，为独立的新需求、需要保留复现或回归依据的缺陷，以及需要独立验收、协调推进或追溯关键决定的变更创建 Issue。用户明确要求跟踪时，按要求处理。
 
-纯问答和只读查阅直接在对话或报告中交付。查无适用 Issue 且无需独立跟踪的例行维护也直接交付。常规文档审查、纠错和链接整理使用审查报告。审查发现独立问题时，按上述条件判断是否需要跟踪。
+纯问答和只读查阅直接在对话或报告中交付。例行维护若没有适用的开放 Issue、无需跟进已关闭的工单且无需独立跟踪，也直接交付。常规文档审查、纠错和链接整理使用审查报告。审查发现独立问题时，按上述条件判断是否需要跟踪。
 
 在任务的 Issue 中维护目标与范围、关键决定和进度。交付前确认 Issue 已记录实际改动、验证结果和未验证事项，附上可用的 PR 检查或报告。PR 记录实现变更和评审。
 
@@ -29,7 +30,9 @@
 | `proposal` | 待决定是否采纳的改动提案 | 问题、备选方案、取舍和待决定事项 |
 | `exploration` | 调研、可行性验证或为回答问题而制作原型 | 待验证问题、验证方法、证据和完成条件 |
 
-分诊完成后，每条 Issue 带一个类型标签和一个[分诊标签](triage-labels.md)，其他标签按需添加。待采纳的提案通常使用 `proposal` 与 `needs-triage`。问题和验证方法明确、代理能独立执行的探索可使用 `exploration` 与 `ready-for-agent`。维护者采纳提案并确认实施范围后，可把原提案改为 `enhancement` 跟踪实施。如果另开实施 Issue，在原提案记录决定、关联新 Issue，再将已完成决策的提案按完成关闭。
+分诊完成后，每条 Issue 带一个类型标签和一个[分诊标签](triage-labels.md)，其他标签按需添加。待采纳的提案通常使用 `proposal` 与 `needs-triage`。问题和验证方法明确、代理能独立执行的探索可使用 `exploration` 与 `ready-for-agent`。
+
+维护者采纳提案并确认实施范围后，若提案仍开放，可将其类型改为 `enhancement` 跟踪实施，也可另开实施 Issue。另开时，先在仍开放的提案中记录决定并关联新 Issue，再按完成关闭提案。已关闭提案的后续实施按[开发记录](#开发记录)处理。
 
 工单分诊使用用户级 `triage` 技能。本仓库的类型和分诊角色使用同名 GitHub 标签。
 
@@ -41,7 +44,7 @@
 
 - 创建：`gh issue create --repo fedoraiver/demo --title "标题" --body-file <正文文件> --label <类型标签>`。
 - 读取：`gh issue view <编号> --repo fedoraiver/demo --json number,title,body,labels,comments,state,url`；交互查看可使用 `gh issue view <编号> --repo fedoraiver/demo --comments`，其管道输出只包含评论。
-- 列表：`gh issue list --repo fedoraiver/demo --state open --json number,title,body,labels,url`；按需添加 `--label` 或调整 `--state`。
+- 查找相关工单用 `gh issue list --repo fedoraiver/demo --state all --search "关键词" --json number,title,body,state,labels,url`。列出待分诊工单时改用 `--state open`，去掉关键词筛选，按需添加 `--label`。
 - 评论：`gh issue comment <编号> --repo fedoraiver/demo --body-file <正文文件>`。
 - 添加或移除标签：`gh issue edit <编号> --repo fedoraiver/demo --add-label <标签>` 或 `--remove-label <标签>`。
 - 关闭：`gh issue close <编号> --repo fedoraiver/demo`；需要说明时先添加评论。
