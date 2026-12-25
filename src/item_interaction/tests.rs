@@ -1138,6 +1138,18 @@ mod interaction_tests {
             let displayed_offset =
                 target.translation - world.get::<Transform>(character).unwrap().translation;
             assert!(displayed_offset.abs_diff_eq(grip, 0.00001));
+
+            // 对齐后重复标记局部姿态会让 Avian 每步重算持有者的质量属性。
+            let local = world.entity(proxy).get_ref::<ColliderTransform>().unwrap();
+            assert!(local.translation.abs_diff_eq(grip, 0.001));
+            let aligned_tick = local.last_changed();
+            step(&mut app, 1);
+            let local = app
+                .world()
+                .entity(proxy)
+                .get_ref::<ColliderTransform>()
+                .unwrap();
+            assert_eq!(local.last_changed(), aligned_tick);
         }
     }
 

@@ -95,6 +95,27 @@ fn request_pickup(app: &mut App, character: Entity) {
 }
 
 #[test]
+fn only_gravity_edits_mark_gravity_changed() {
+    let mut app = test_app();
+    step(&mut app, 1);
+    let initial_tick = app.world().resource_ref::<Gravity>().last_changed();
+
+    // Avian 按资源的变更标记唤醒休眠岛，不能只比较步末的重力值。
+    app.world_mut()
+        .resource_mut::<PrototypeConfig>()
+        .pickup_radius += 1.0;
+    step(&mut app, 1);
+    assert_eq!(
+        app.world().resource_ref::<Gravity>().last_changed(),
+        initial_tick
+    );
+
+    app.world_mut().resource_mut::<PrototypeConfig>().gravity = 5.0;
+    step(&mut app, 1);
+    assert_eq!(app.world().resource::<Gravity>().0, Vec3::NEG_Y * 5.0);
+}
+
+#[test]
 fn wall_blocks_pickup_in_range_and_removing_wall_restores_pickup() {
     let mut app = test_app();
     let character = spawn_character(&mut app, Vec3::ZERO);

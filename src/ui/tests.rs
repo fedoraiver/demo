@@ -2755,6 +2755,42 @@ mod requests_tests {
     use bevy::ui::Pressed;
     use bevy::window::PrimaryWindow;
     use bevy_enhanced_input::prelude::{Actions, Bindings};
+
+    #[test]
+    fn sensitivity_step_at_saved_limit_keeps_draft_and_skips_confirmation() {
+        use crate::settings::{MAX_MOUSE_SENSITIVITY, MIN_MOUSE_SENSITIVITY};
+
+        for (limit, outward) in [(MIN_MOUSE_SENSITIVITY, -1), (MAX_MOUSE_SENSITIVITY, 1)] {
+            let mut app = test_app();
+            app.world_mut()
+                .resource_mut::<GameSettings>()
+                .camera
+                .mouse_sensitivity = limit;
+            request(&mut app, UiAction::OpenSettings);
+            request(&mut app, UiAction::SelectTab(SettingsTab::Controls));
+            drain_sounds(&mut app);
+
+            let initial = app.world().resource::<SettingsDraft>().clone();
+            let initial_tick = app.world().resource_ref::<SettingsDraft>().last_changed();
+            request(
+                &mut app,
+                UiAction::Adjust(SettingKey::MouseSensitivity, outward),
+            );
+            assert!(drain_sounds(&mut app).is_empty());
+            assert_eq!(app.world().resource::<SettingsDraft>(), &initial);
+            assert_eq!(
+                app.world().resource_ref::<SettingsDraft>().last_changed(),
+                initial_tick
+            );
+
+            request(
+                &mut app,
+                UiAction::Adjust(SettingKey::MouseSensitivity, -outward),
+            );
+            assert_eq!(drain_sounds(&mut app), [SoundCue::MenuConfirm]);
+        }
+    }
+
     #[test]
     fn volume_drag_coalesces_final_value_and_confirms_only_changed_release() {
         let mut app = test_app();
@@ -2773,7 +2809,16 @@ mod requests_tests {
             app.world().resource::<GameSettings>().audio.master_volume,
             100
         );
+        // 释放时重复上帧的采样不应改写草稿，但仍要确认整次拖动。
+        let sampled_tick = app.world().resource_ref::<SettingsDraft>().last_changed();
+        app.world_mut().write_message(UiRequest {
+            action: UiAction::SetVolume(SettingKey::MasterVolume, 42),
+        });
         request(&mut app, UiAction::FinishVolumeEdit);
+        assert_eq!(
+            app.world().resource_ref::<SettingsDraft>().last_changed(),
+            sampled_tick
+        );
         assert_eq!(drain_sounds(&mut app), [SoundCue::MenuConfirm]);
         request(&mut app, UiAction::FinishVolumeEdit);
         assert!(drain_sounds(&mut app).is_empty());

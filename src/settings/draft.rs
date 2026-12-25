@@ -165,8 +165,11 @@ impl SettingsDraft {
             || self
                 .unedited_sensitivity()
                 .is_some_and(|original| original != value * MOUSE_SENSITIVITY_PER_UNIT);
-        self.original_mouse_sensitivity = None;
-        self.mouse_sensitivity_text = text;
+        // 到达上下限后继续步进时，保留未编辑的精度基准，避免把同值操作当成修改。
+        if changed {
+            self.original_mouse_sensitivity = None;
+            self.mouse_sensitivity_text = text;
+        }
         changed
     }
 

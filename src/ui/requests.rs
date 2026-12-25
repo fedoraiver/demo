@@ -8,7 +8,7 @@ use super::{
 use crate::{
     audio::{SoundCue, SoundRequest},
     game_flow::AppState,
-    settings::{DraftValidationError, GameSettings, SettingsDraft, apply_draft},
+    settings::{DraftValidationError, GameSettings, MAX_AUDIO_VOLUME, SettingsDraft, apply_draft},
 };
 use bevy::{
     input_focus::{FocusCause, InputFocus},
@@ -172,12 +172,13 @@ fn handle_requests(
             };
         }
         UiAction::Adjust(key, direction) if menu.page == MenuPage::Settings => {
-            let before = draft.clone();
-            draft.adjust(key, direction);
-            if before == *draft {
+            let volume_before = draft.volume(key);
+            let mut adjusted = draft.clone();
+            adjusted.adjust(key, direction);
+            if !draft.set_if_neq(adjusted) {
                 return;
             }
-            if let Some(volume_before) = before.volume(key) {
+            if let Some(volume_before) = volume_before {
                 info!(target: "demo::settings", ?key, volume_before,
                     volume_after = draft.volume(key), reason = "volume_step",
                     "Audio volume preview changed");
@@ -243,7 +244,8 @@ fn handle_requests(
                 {
                     slider_edits.volume = Some((key, previous));
                 }
-                if draft.set_volume(key, value) {
+                // 重复采样不触发草稿的变更检测，同帧的释放仍需按手势初值结算。
+                if previous != value.min(MAX_AUDIO_VOLUME) && draft.set_volume(key, value) {
                     menu.status = None;
                 }
                 if !finish_after_sample {
