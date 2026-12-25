@@ -1,4 +1,4 @@
-//! 固定步读取角色意图并施加控制力，接地与速度观察直接读取 Avian 状态。
+//! 固定步读取角色意图并施加冲量，从 Avian 读取接地和落地状态。
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -73,46 +73,55 @@ pub(super) fn update_grounded(
                 reason = "support_probe",
                 "Character grounded state changed"
             );
-            if grounded {
-                info!(target: "demo::gameplay",
-                    ?entity,
-                    landing_velocity = velocity.y,
-                    reason = "ground_contact",
-                    "Character landed"
-                );
-            }
             motion.grounded = grounded;
         }
     }
 }
 
-/// 用有上限的加速度趋近目标水平速度，保留碰撞和外部冲量造成的实际运动。
+/// 先处理地面摩擦，再沿输入方向按速度投影计算加速度。
 pub(super) fn move_characters(
     time: Res<Time<Fixed>>,
     config: Res<PrototypeConfig>,
     mut characters: Query<
-        (Forces, &Transform, &CharacterIntent, &CharacterMotion),
+        (
+            Forces,
+            &Transform,
+            &ComputedMass,
+            &CharacterIntent,
+            &CharacterMotion,
+        ),
         With<Character>,
     >,
 ) {
-    for (mut forces, transform, intent, motion) in &mut characters {
+    let dt = time.delta_secs();
+    for (mut forces, transform, mass, intent, motion) in &mut characters {
         let axes = intent.movement.clamp_length_max(1.0);
-        // 空中松键保留惯性，地面松键使用较快的主动刹车。
-        if !motion.grounded && axes == Vec2::ZERO {
-            continue;
-        }
-        let limit = if !motion.grounded {
-            config.air_acceleration
-        } else if axes == Vec2::ZERO {
-            config.braking_acceleration
-        } else {
-            config.acceleration
-        };
-        let target = transform.rotation * Vec3::new(axes.x, 0.0, -axes.y) * config.move_speed;
+        let wish =
+            (transform.rotation * Vec3::new(axes.x, 0.0, -axes.y) * config.move_speed).with_y(0.0);
+        let wish_speed = wish.length();
+        let wish_direction = wish.normalize_or_zero();
         let velocity = forces.linear_velocity();
-        let horizontal = Vec3::new(velocity.x, 0.0, velocity.z);
-        let acceleration = ((target - horizontal) / time.delta_secs()).clamp_length_max(limit);
-        forces.apply_linear_acceleration(acceleration);
+        let horizontal = velocity.with_y(0.0);
+        let (after_friction, projection_limit, acceleration) =
+            if motion.grounded && !motion.jump_in_flight {
+                let speed = horizontal.length();
+                let drop = speed.max(config.ground_stop_speed) * config.ground_friction * dt;
+                let slowed = horizontal.clamp_length_max((speed - drop).max(0.0));
+                (slowed, wish_speed, config.ground_acceleration)
+            } else {
+                (
+                    horizontal,
+                    config.air_wish_speed_limit.min(wish_speed),
+                    config.air_acceleration,
+                )
+            };
+        let available = projection_limit - after_friction.dot(wish_direction);
+        let speed_gain = (acceleration * wish_speed * dt).min(available).max(0.0);
+        let delta_velocity = (after_friction - horizontal) + wish_direction * speed_gain;
+        if delta_velocity != Vec3::ZERO {
+            // 步首提交完整速度增量，后续物理子步沿更新后的速度积分。
+            forces.apply_linear_impulse(delta_velocity * mass.value());
+        }
     }
 }
 
@@ -134,11 +143,12 @@ pub(super) fn jump_characters(
         if !std::mem::take(&mut intent.jump_pending) {
             continue;
         }
-        if motion.grounded {
+        if motion.grounded && !motion.jump_in_flight {
             let speed_before = forces.linear_velocity().y;
             forces
                 .apply_linear_impulse(Vec3::Y * mass.value() * (config.jump_speed - speed_before));
             motion.grounded = false;
+            motion.jump_in_flight = true;
             info!(target: "demo::gameplay",
                 ?entity,
                 before = "grounded",
@@ -149,6 +159,43 @@ pub(super) fn jump_characters(
             );
         } else {
             info!(target: "demo::gameplay", ?entity, reason = "already_airborne", "Jump request ignored");
+        }
+    }
+}
+
+/// 求解产生向上的支撑冲量后结束跳跃；提前命中的接地探测不能中断空中操控。
+pub(super) fn finish_jumps(
+    contacts: Res<ContactGraph>,
+    held_colliders: Query<(), Or<(With<HeldBy>, With<HeldCollisionProxy>)>>,
+    mut characters: Query<(Entity, &LinearVelocity, &mut CharacterMotion), With<Character>>,
+) {
+    for (entity, velocity, mut motion) in &mut characters {
+        if !motion.jump_in_flight || velocity.y > GROUND_PROBE_MAX_RISING_SPEED_MPS {
+            continue;
+        }
+        let supported = contacts.contact_pairs_with(entity).any(|pair| {
+            if !pair.generates_constraints() {
+                return false;
+            }
+            // 接触法线从 collider1 指向 collider2，换算成施加到角色的方向。
+            let (other, normal_sign) = if pair.collider1 == entity {
+                (pair.collider2, -1.0)
+            } else {
+                (pair.collider1, 1.0)
+            };
+            !held_colliders.contains(other)
+                && pair.manifolds.iter().any(|manifold| {
+                    normal_sign * manifold.normal.y >= GROUND_SUPPORT_MIN_NORMAL_Y
+                        && manifold
+                            .points
+                            .iter()
+                            .any(|point| point.normal_impulse > 0.0)
+                })
+        });
+        if supported {
+            motion.jump_in_flight = false;
+            info!(target: "demo::gameplay", ?entity, vertical_velocity = velocity.y,
+                reason = "ground_contact", "Character landed");
         }
     }
 }

@@ -454,7 +454,7 @@ mod page_layout_tests {
                         .unwrap();
                     for paragraph in [
                         "Move relative to the camera. Build up speed, coast to a stop, and jump while grounded.",
-                        "Get close to an object with a clear path. Hold it with physics, then release it to let gravity do the rest.",
+                        "After takeoff, hold a strafe key and turn the view to the same side. Match your turn to gain speed.",
                         "Use the mouse to look around in first-person. Press Esc to pause and resume.",
                     ] {
                         let (_, node, transform, parent) = world

@@ -112,7 +112,7 @@ def exercise(game):
             current = motion(game, character)
             current_view = camera_view(game, camera)
             current_items = {item: position(game, item) for item in original["items"]}
-            held = entities(game, "held_target")
+            held = entities(game, "held_target", strict=False)
             evidence.update(after=current, after_view=current_view, after_items=current_items, held_items=held)
             assert_that(current == frozen and current_view == before_view and current_items == before_items
                         and not held and state(game, "Paused"), "暂停时游戏输入改变了玩法状态")

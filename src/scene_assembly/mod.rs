@@ -1,4 +1,6 @@
-//! 用 BSN 装配纯色地面、玩家与可搬方块，所有会话实体返回主菜单时清理。
+//! 用 BSN 装配网格地面、玩家与静态方块，所有会话实体返回主菜单时清理。
+
+mod ground_grid;
 
 use avian3d::prelude::{Collider, RigidBody};
 use bevy::prelude::*;
@@ -10,12 +12,12 @@ use crate::{
         spawn_keyboard_controller,
     },
     game_flow::AppState,
-    item_interaction::{CarryGrip, Item, Pickable, item_body},
+    item_interaction::Item,
     physics::world_collision_layers,
     settings::PrototypeConfig,
 };
 
-const GROUND_SIZE_M: f32 = 40.0;
+const GROUND_SIZE_M: f32 = 100.0;
 const GROUND_THICKNESS_M: f32 = 1.0;
 const PLAYER_SPAWN_LIFT_M: f32 = 0.03;
 
@@ -45,14 +47,16 @@ fn spawn_session(
     config: Res<PrototypeConfig>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
-    let ground_mesh = meshes.add(Cuboid::new(
+    let ground_mesh = meshes.add(ground_grid::mesh(Cuboid::new(
         GROUND_SIZE_M,
         GROUND_THICKNESS_M,
         GROUND_SIZE_M,
-    ));
+    )));
     let ground_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.32, 0.35, 0.39),
+        base_color: Color::srgb(0.42, 0.49, 0.55),
+        base_color_texture: Some(images.add(ground_grid::texture())),
         perceptual_roughness: 1.0,
         ..default()
     });
@@ -78,7 +82,7 @@ fn spawn_session(
             DespawnOnEnter::<AppState>(AppState::MainMenu)
             Character
             CharacterIntent
-            CharacterMotion { grounded: false }
+            CharacterMotion::default()
             Transform::from_translation(player_position)
             Visibility
         })
@@ -112,10 +116,6 @@ fn spawn_session(
 
     let cube_size = config.item_half_height * 2.0;
     let cube_mesh = meshes.add(Cuboid::new(cube_size, cube_size, cube_size));
-    // 方块底面使用默认握点，中心抬高半边长，使平视时能看到持物。
-    let carry_grip = CarryGrip {
-        offset: config.hold_offset + Vec3::Y * config.item_half_height,
-    };
     for (index, (x, z, color)) in [
         (0.0, 0.7, Color::srgb(0.75, 0.76, 0.78)),
         (-1.3, -1.0, Color::srgb(0.50, 0.54, 0.58)),
@@ -135,13 +135,13 @@ fn spawn_session(
                 Name({format!("Greybox cube {}", index + 1)})
                 DespawnOnEnter::<AppState>(AppState::MainMenu)
                 Item
-                Pickable
-                carry_grip
                 Mesh3d({cube_mesh.clone()})
                 MeshMaterial3d::<StandardMaterial>(material)
                 Transform::from_translation(position)
+                RigidBody::Static
+                Collider::cuboid(cube_size, cube_size, cube_size)
+                world_collision_layers()
             })
-            .insert(item_body(&config))
             .id();
         info!(target: "demo::scene", ?item, ?position, size = cube_size,
             reason = "session_started", "Greybox cube spawned");

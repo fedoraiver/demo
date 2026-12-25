@@ -641,7 +641,10 @@ mod pose_tests {
             .spawn((
                 Character,
                 CharacterIntent::default(),
-                CharacterMotion { grounded: true },
+                CharacterMotion {
+                    grounded: true,
+                    ..default()
+                },
                 character_body(&config),
                 Transform::default(),
                 Visibility::default(),
@@ -996,6 +999,502 @@ mod pose_tests {
         for axis in [Vec3::NEG_Z, Vec3::Y] {
             assert!((root_global.rotation * axis).abs_diff_eq(root.rotation * axis, 0.00001));
             assert!((visual_global.rotation * axis).abs_diff_eq(root.rotation * axis, 0.00001));
+        }
+    }
+
+    mod trajectory_tests {
+        //! 从第一人称动作到 Avian 物理回写的地面与单跳轨迹验收。
+
+        use super::*;
+        use avian3d::{collision::contact_types::ContactGraph, prelude::Physics};
+        use bevy::{
+            log::{tracing, tracing_subscriber},
+            math::{DVec2, DVec3},
+        };
+        use std::{
+            f64::consts::PI,
+            fs::{self, File},
+            io::{BufWriter, Write},
+            path::PathBuf,
+        };
+
+        // 独立预测使用 #78 的验收值，不读取角色运动实现的常量或计算函数。
+        const METRES_PER_SOURCE_UNIT: f64 = 0.0254;
+        const GRAVITY_MPS2: f64 = 800.0 * METRES_PER_SOURCE_UNIT;
+        const JUMP_HEIGHT_M: f64 = 55.82 * METRES_PER_SOURCE_UNIT;
+        const RUN_SPEED_MPS: f64 = 250.0 * METRES_PER_SOURCE_UNIT;
+        const GROUND_ACCELERATION_HZ: f64 = 5.5;
+        const GROUND_FRICTION_HZ: f64 = 5.2;
+        const GROUND_STOP_SPEED_MPS: f64 = 80.0 * METRES_PER_SOURCE_UNIT;
+        const WISH_SPEED_LIMIT_MPS: f64 = 30.0 * METRES_PER_SOURCE_UNIT;
+        const AIR_ACCELERATION_HZ: f64 = 12.0;
+        const STEP_SECS: f64 = 1.0 / 60.0;
+        const YAW_STEP_RAD: f64 = 0.1;
+        const TURN_STEPS: usize = 15;
+        const WARMUP_STEPS: usize = 40;
+        const MAX_OBSERVATION_STEPS: usize = 60;
+        const COAST_STEPS: usize = 30;
+        const POSITION_TOLERANCE_M: f64 = 0.05;
+        const GROUND_POSITION_TOLERANCE_M: f64 = 0.01;
+        const HEIGHT_TOLERANCE_M: f64 = 0.02;
+        const GRAVITY_TOLERANCE_MPS2: f64 = 0.02;
+        const HORIZONTAL_SPEED_TOLERANCE_MPS: f64 = 0.01;
+        const INPUT_TOLERANCE: f64 = 0.0001;
+
+        #[test]
+        fn first_person_ground_run_matches_independent_knife_prediction() {
+            with_trajectory_logging(|| {
+                let (mut app, _, character, _, _) = test_app();
+                for _ in 0..WARMUP_STEPS {
+                    fixed_step(&mut app);
+                }
+                let origin = app.world().get::<Position>(character).unwrap().0.as_dvec3();
+                let start_time = app.world().resource::<Time<Physics>>().elapsed();
+                let mut csv = trajectory_csv("ground-trajectory.csv");
+                if let Some((_, file)) = &mut csv {
+                    writeln!(file, "step,time_s,forward_pressed,x_m,y_m,z_m,predicted_z_m,horizontal_speed_mps,predicted_horizontal_speed_mps,position_error_m,horizontal_speed_error_mps").unwrap();
+                }
+
+                let mut predicted_speed: f64 = 0.0;
+                let mut predicted_distance = 0.0;
+                for step in 0..=WARMUP_STEPS + COAST_STEPS {
+                    let forward_pressed = (1..=WARMUP_STEPS).contains(&step);
+                    if step == 1 {
+                        app.world_mut()
+                            .resource_mut::<ButtonInput<KeyCode>>()
+                            .press(KeyCode::KeyW);
+                    } else if step == WARMUP_STEPS + 1 {
+                        app.world_mut()
+                            .resource_mut::<ButtonInput<KeyCode>>()
+                            .release(KeyCode::KeyW);
+                    }
+                    if step > 0 {
+                        fixed_step(&mut app);
+                        // 正向起步和松键时，水平运动可化为一维，独立计算标量预测。
+                        let loss = predicted_speed.max(GROUND_STOP_SPEED_MPS)
+                            * GROUND_FRICTION_HZ
+                            * STEP_SECS;
+                        predicted_speed = (predicted_speed - loss).max(0.0);
+                        if forward_pressed {
+                            predicted_speed = (predicted_speed
+                                + GROUND_ACCELERATION_HZ * RUN_SPEED_MPS * STEP_SECS)
+                                .min(RUN_SPEED_MPS);
+                        }
+                        predicted_distance += predicted_speed * STEP_SECS;
+                    }
+
+                    let world = app.world();
+                    let time_s =
+                        (world.resource::<Time<Physics>>().elapsed() - start_time).as_secs_f64();
+                    let position = world.get::<Position>(character).unwrap().0.as_dvec3() - origin;
+                    let predicted_position = DVec3::new(0.0, 0.0, -predicted_distance);
+                    let speed = world
+                        .get::<LinearVelocity>(character)
+                        .unwrap()
+                        .xz()
+                        .length() as f64;
+                    let speed_error = (speed - predicted_speed).abs();
+                    let position_error = position.distance(predicted_position);
+                    let movement = world.get::<CharacterIntent>(character).unwrap().movement;
+                    assert_eq!(movement, if forward_pressed { Vec2::Y } else { Vec2::ZERO });
+                    assert!(world.get::<CharacterMotion>(character).unwrap().grounded);
+                    assert!((time_s - step as f64 * STEP_SECS).abs() <= 0.000001);
+                    debug!(target: "demo::trajectory", step, time_s, forward_pressed, ?position, ?predicted_position,
+                        speed, predicted_speed, position_error, speed_error, "Ground trajectory sample");
+                    assert!(
+                        position_error <= GROUND_POSITION_TOLERANCE_M
+                            && speed_error <= HORIZONTAL_SPEED_TOLERANCE_MPS,
+                        "Ground step {step}: position error {position_error} m, speed error {speed_error} m/s"
+                    );
+                    if let Some((_, file)) = &mut csv {
+                        writeln!(file, "{step},{time_s},{forward_pressed},{},{},{},{},{speed},{predicted_speed},{position_error},{speed_error}",
+                            position.x, position.y, position.z, predicted_position.z).unwrap();
+                    }
+                }
+                if let Some((path, mut file)) = csv {
+                    file.flush().unwrap();
+                    debug!(target: "demo::trajectory", path = %path.display(), "Ground trajectory artifact written");
+                }
+            });
+        }
+
+        #[derive(Clone, Copy, Debug)]
+        enum JumpCase {
+            Left,
+            Right,
+            LookOnly,
+            Straight,
+        }
+
+        impl JumpCase {
+            fn movement(self, step: usize) -> Vec2 {
+                if step <= 1 {
+                    return Vec2::Y;
+                }
+                match self {
+                    Self::Left => Vec2::NEG_X,
+                    Self::Right => Vec2::X,
+                    Self::LookOnly => Vec2::ZERO,
+                    Self::Straight => Vec2::Y,
+                }
+            }
+
+            fn yaw(self, step: usize) -> f64 {
+                let sign = match self {
+                    Self::Left => 1.0,
+                    Self::Right | Self::LookOnly => -1.0,
+                    Self::Straight => 0.0,
+                };
+                sign * (step.saturating_sub(1).min(TURN_STEPS) as f64) * YAW_STEP_RAD
+            }
+        }
+
+        /// 预测表与观测表共享采样时刻，脚底位置相对各自起跳原点。
+        struct JumpSample {
+            time_s: f64,
+            actual: DVec3,
+            predicted: DVec3,
+            velocity: DVec3,
+            predicted_horizontal_speed: f64,
+            movement: Vec2,
+            yaw_rad: f64,
+            grounded: bool,
+            floor_contact: bool,
+        }
+
+        fn run_jump(case: JumpCase) -> Vec<JumpSample> {
+            let (mut app, _, character, camera, _) = test_app();
+            let floor = app
+                .world_mut()
+                .query::<(Entity, &RigidBody)>()
+                .iter(app.world())
+                .find_map(|(entity, body)| (*body == RigidBody::Static).then_some(entity))
+                .unwrap();
+            let mouse_sensitivity = app
+                .world()
+                .resource::<GameSettings>()
+                .camera
+                .mouse_sensitivity;
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyW);
+            for _ in 0..WARMUP_STEPS {
+                fixed_step(&mut app);
+            }
+            let world = app.world();
+            let origin = world.get::<Position>(character).unwrap().0.as_dvec3();
+            let start_time = world.resource::<Time<Physics>>().elapsed();
+            let takeoff_velocity = world.get::<LinearVelocity>(character).unwrap().0.as_dvec3();
+            assert!(world.get::<CharacterMotion>(character).unwrap().grounded);
+            assert!(
+                (takeoff_velocity.xz() - DVec2::new(0.0, -RUN_SPEED_MPS)).length()
+                    <= HORIZONTAL_SPEED_TOLERANCE_MPS
+            );
+
+            let mut samples = Vec::with_capacity(MAX_OBSERVATION_STEPS + 1);
+            let mut predicted_horizontal = DVec2::ZERO;
+            let mut predicted_velocity = DVec2::new(0.0, -RUN_SPEED_MPS);
+            let launch_speed = (2.0 * GRAVITY_MPS2 * JUMP_HEIGHT_M).sqrt();
+            let mut left_floor = false;
+            let mut landed = false;
+            for step in 0..=MAX_OBSERVATION_STEPS {
+                let movement = case.movement(step);
+                let yaw = case.yaw(step);
+                if step > 0 {
+                    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                    if step == 1 {
+                        keys.press(KeyCode::Space);
+                    } else if step == 2 {
+                        keys.release(KeyCode::Space);
+                        if movement != Vec2::Y {
+                            keys.release(KeyCode::KeyW);
+                        }
+                        match case {
+                            JumpCase::Left => keys.press(KeyCode::KeyA),
+                            JumpCase::Right => keys.press(KeyCode::KeyD),
+                            JumpCase::Straight | JumpCase::LookOnly => {}
+                        }
+                    }
+                    let yaw_delta = yaw - case.yaw(step - 1);
+                    if yaw_delta != 0.0 {
+                        mouse_motion(
+                            &mut app,
+                            Vec2::new(-(yaw_delta as f32) / mouse_sensitivity, 0.0),
+                        );
+                    }
+                    fixed_step(&mut app);
+
+                    // 以期望方向上的投影计算余量，独立于实测相机朝向和 Avian 的速度。
+                    let (sin, cos) = yaw.sin_cos();
+                    let input = movement.as_dvec2();
+                    let direction = DVec2::new(
+                        input.x * cos - input.y * sin,
+                        -input.x * sin - input.y * cos,
+                    );
+                    let budget = WISH_SPEED_LIMIT_MPS - predicted_velocity.dot(direction);
+                    let applied =
+                        budget.clamp(0.0, AIR_ACCELERATION_HZ * RUN_SPEED_MPS * STEP_SECS);
+                    predicted_velocity += direction * applied;
+                    predicted_horizontal += predicted_velocity * STEP_SECS;
+                }
+
+                let world = app.world();
+                let time_s =
+                    (world.resource::<Time<Physics>>().elapsed() - start_time).as_secs_f64();
+                let yaw_rad = f64::from(world.get::<FirstPersonCamera>(camera).unwrap().yaw);
+                let actual_axis = world.get::<CharacterIntent>(character).unwrap().movement;
+                let grounded = world.get::<CharacterMotion>(character).unwrap().grounded;
+                // 窄相会提前生成推测接触。只有地板与角色之间产生实际求解冲量才标记触地。
+                let floor_contact = world
+                    .resource::<ContactGraph>()
+                    .get(character, floor)
+                    .is_some_and(|(_, pair)| {
+                        pair.manifolds
+                            .iter()
+                            .flat_map(|manifold| &manifold.points)
+                            .any(|point| point.normal_impulse > 0.0)
+                    });
+                let reference_time = step as f64 * STEP_SECS;
+                let sample = JumpSample {
+                    time_s,
+                    actual: world.get::<Position>(character).unwrap().0.as_dvec3() - origin,
+                    predicted: DVec3::new(
+                        predicted_horizontal.x,
+                        (launch_speed * reference_time
+                            - 0.5 * GRAVITY_MPS2 * reference_time * reference_time)
+                            .max(0.0),
+                        predicted_horizontal.y,
+                    ),
+                    velocity: world.get::<LinearVelocity>(character).unwrap().0.as_dvec3(),
+                    predicted_horizontal_speed: predicted_velocity.length(),
+                    movement: actual_axis,
+                    yaw_rad,
+                    grounded,
+                    floor_contact,
+                };
+                debug!(target: "demo::trajectory", ?case, step, elapsed_secs = time_s,
+                    position = ?sample.actual, predicted_position = ?sample.predicted, velocity = ?sample.velocity,
+                    predicted_horizontal_speed = sample.predicted_horizontal_speed,
+                    movement = ?actual_axis, yaw_rad, grounded, floor_contact, "Jump trajectory sample");
+                assert!(
+                    (time_s - reference_time).abs() <= 0.000001,
+                    "{case:?} step {step}: {time_s}"
+                );
+                assert_eq!(actual_axis, movement, "{case:?} step {step}");
+                assert!(
+                    ((yaw_rad - yaw + PI).rem_euclid(2.0 * PI) - PI).abs() <= INPUT_TOLERANCE,
+                    "{case:?} step {step}: actual yaw {yaw_rad}, expected {yaw}"
+                );
+                samples.push(sample);
+                landed |= left_floor && floor_contact;
+                left_floor |= step > 0 && !floor_contact;
+                if landed && grounded {
+                    break;
+                }
+            }
+            samples
+        }
+
+        fn verify_jump(case: JumpCase, samples: &[JumpSample]) {
+            let air_start = samples
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find_map(|(step, sample)| (!sample.floor_contact).then_some(step))
+                .unwrap_or_else(|| panic!("{case:?}: never left the floor"));
+            let contact_step = samples
+                .iter()
+                .enumerate()
+                .skip(air_start + 1)
+                .find_map(|(step, sample)| sample.floor_contact.then_some(step))
+                .unwrap_or_else(|| panic!("{case:?}: no floor contact"));
+            let contact_before = samples[contact_step - 1].time_s;
+            let contact_after = samples[contact_step].time_s;
+            let ground_probe = samples
+                .iter()
+                .skip(air_start)
+                .find(|sample| sample.grounded)
+                .unwrap_or_else(|| panic!("{case:?}: ground probe never recovered"));
+            let predicted_airtime = (8.0 * JUMP_HEIGHT_M / GRAVITY_MPS2).sqrt();
+            let airborne = &samples[1..contact_step];
+            let (worst_step, max_error) = airborne
+                .iter()
+                .enumerate()
+                .filter(|(_, sample)| sample.time_s < predicted_airtime)
+                .map(|(index, sample)| (index + 1, sample.actual.distance(sample.predicted)))
+                .max_by(|(_, lhs), (_, rhs)| lhs.total_cmp(rhs))
+                .unwrap();
+            let peak_height = airborne
+                .iter()
+                .map(|sample| sample.actual.y)
+                .reduce(f64::max)
+                .unwrap();
+            let peak_speed = airborne
+                .iter()
+                .map(|sample| sample.velocity.xz().length())
+                .reduce(f64::max)
+                .unwrap();
+            let max_speed_error = airborne
+                .iter()
+                .filter(|sample| sample.time_s < predicted_airtime)
+                .map(|sample| {
+                    (sample.velocity.xz().length() - sample.predicted_horizontal_speed).abs()
+                })
+                .reduce(f64::max)
+                .unwrap();
+            // 起跳与触地附近各留出一段时间，只在无接触的中间区间拟合重力。
+            let fit_samples = airborne.iter().filter(|sample| {
+                sample.time_s >= predicted_airtime * 0.15
+                    && sample.time_s <= predicted_airtime * 0.85
+            });
+            let count = fit_samples.clone().count() as f64;
+            assert!(
+                count >= 2.0,
+                "{case:?}: not enough free-flight observations"
+            );
+            let time_mean = fit_samples.clone().map(|sample| sample.time_s).sum::<f64>() / count;
+            let cov = fit_samples
+                .clone()
+                .map(|sample| (sample.time_s - time_mean) * sample.velocity.y)
+                .sum::<f64>();
+            let time_var = fit_samples
+                .map(|sample| (sample.time_s - time_mean).powi(2))
+                .sum::<f64>();
+            let gravity = -cov / time_var;
+            debug!(target: "demo::trajectory", ?case, worst_step, max_error, peak_height, peak_speed, max_speed_error, gravity,
+                contact_before, contact_after, grounded_at = ground_probe.time_s, predicted_airtime, "Jump trajectory comparison");
+
+            assert!(
+                max_error <= POSITION_TOLERANCE_M,
+                "{case:?} step {worst_step}: position error {max_error} m"
+            );
+            assert!(
+                max_speed_error <= HORIZONTAL_SPEED_TOLERANCE_MPS,
+                "{case:?}: maximum horizontal speed error {max_speed_error} m/s"
+            );
+            assert!(
+                (peak_height - JUMP_HEIGHT_M).abs() <= HEIGHT_TOLERANCE_M,
+                "{case:?}: peak height {peak_height} m"
+            );
+            assert!(
+                (gravity - GRAVITY_MPS2).abs() <= GRAVITY_TOLERANCE_MPS2,
+                "{case:?}: measured gravity {gravity} m/s²"
+            );
+            assert!(
+                (contact_after - predicted_airtime).abs() <= STEP_SECS,
+                "{case:?}: contact interval {contact_before}–{contact_after} s, predicted {predicted_airtime} s"
+            );
+            let last = airborne.last().unwrap();
+            match case {
+                JumpCase::Left | JumpCase::Right => {
+                    let direction = f64::from(case.movement(2).x);
+                    assert!(
+                        last.actual.x * direction > 0.0,
+                        "{case:?}: wrong turn direction at {:?}",
+                        last.actual
+                    );
+                    assert!(
+                        peak_speed > RUN_SPEED_MPS,
+                        "{case:?}: horizontal peak speed {peak_speed}"
+                    );
+                }
+                JumpCase::Straight | JumpCase::LookOnly => {
+                    let takeoff = samples[0].velocity.xz();
+                    for sample in airborne {
+                        assert!(
+                            sample.velocity.xz().distance(takeoff)
+                                <= HORIZONTAL_SPEED_TOLERANCE_MPS,
+                            "{case:?} at {} s: drifted from takeoff velocity {takeoff:?} to {:?}",
+                            sample.time_s,
+                            sample.velocity.xz()
+                        );
+                    }
+                }
+            }
+        }
+
+        /// 显式请求时才写到验收产物目录，常规测试不创建文件。
+        fn trajectory_csv(name: &str) -> Option<(PathBuf, BufWriter<File>)> {
+            if std::env::var("DEMO_TRAJECTORY_ARTIFACTS").as_deref() != Ok("1") {
+                return None;
+            }
+            let package_dir =
+                std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test package directory");
+            let directory = PathBuf::from(package_dir).join("../../tmp/issue-78");
+            fs::create_dir_all(&directory).unwrap();
+            let path = directory.join(name);
+            let file = BufWriter::new(File::create(&path).unwrap());
+            Some((path, file))
+        }
+
+        fn export_trajectory(cases: &[JumpCase], runs: &[Vec<JumpSample>]) {
+            let Some((path, mut file)) = trajectory_csv("jump-trajectory.csv") else {
+                return;
+            };
+            writeln!(file, "case,step,time_s,x_m,y_m,z_m,predicted_x_m,predicted_y_m,predicted_z_m,position_error_m,vx_mps,vy_mps,vz_mps,move_x,move_y,yaw_rad,grounded,floor_contact,horizontal_speed_mps,predicted_horizontal_speed_mps,horizontal_speed_error_mps").unwrap();
+            for (case, samples) in cases.iter().zip(runs) {
+                for (step, sample) in samples.iter().enumerate() {
+                    let actual = sample.actual;
+                    let predicted = sample.predicted;
+                    let velocity = sample.velocity;
+                    let horizontal_speed = velocity.xz().length();
+                    writeln!(
+                        file,
+                        "{case:?},{step},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                        sample.time_s,
+                        actual.x,
+                        actual.y,
+                        actual.z,
+                        predicted.x,
+                        predicted.y,
+                        predicted.z,
+                        actual.distance(predicted),
+                        velocity.x,
+                        velocity.y,
+                        velocity.z,
+                        sample.movement.x,
+                        sample.movement.y,
+                        sample.yaw_rad,
+                        sample.grounded,
+                        sample.floor_contact,
+                        horizontal_speed,
+                        sample.predicted_horizontal_speed,
+                        (horizontal_speed - sample.predicted_horizontal_speed).abs()
+                    )
+                    .unwrap();
+                }
+            }
+            file.flush().unwrap();
+            debug!(target: "demo::trajectory", path = %path.display(), "Jump trajectory artifact written");
+        }
+
+        fn with_trajectory_logging(run: impl FnOnce()) {
+            let subscriber = tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_test_writer()
+                .with_env_filter(tracing_subscriber::EnvFilter::new(
+                    "off,demo::trajectory=debug",
+                ))
+                .finish();
+            tracing::subscriber::with_default(subscriber, run);
+        }
+
+        #[test]
+        fn first_person_jump_trajectories_match_independent_prediction() {
+            with_trajectory_logging(|| {
+                let cases = [
+                    JumpCase::Left,
+                    JumpCase::Right,
+                    JumpCase::LookOnly,
+                    JumpCase::Straight,
+                ];
+                let runs = cases.map(run_jump);
+                export_trajectory(&cases, &runs);
+                for (case, samples) in cases.into_iter().zip(&runs) {
+                    verify_jump(case, samples);
+                }
+            });
         }
     }
 

@@ -150,8 +150,8 @@ class GameplayTests(unittest.TestCase):
             }
 
         start = [0, 0.03, 2]
-        target = [0, 0.03, 18.5]
-        fallen = [0, -0.6, 21]
+        target = [0, 0.03, 48.5]
+        fallen = [0, -0.6, 51]
         game = Mock()
         game.wait.side_effect = self.poll
         game.get.side_effect = [

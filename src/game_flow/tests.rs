@@ -192,7 +192,10 @@ mod remote_contract {
             .world_mut()
             .spawn((
                 Character,
-                CharacterMotion { grounded: true },
+                CharacterMotion {
+                    grounded: true,
+                    ..default()
+                },
                 Position(Vec3::new(1.0, 2.0, 3.0)),
                 LinearVelocity(Vec3::new(4.0, 5.0, 6.0)),
             ))
@@ -323,9 +326,8 @@ mod initialization_tests {
     fn custom_config() -> PrototypeConfig {
         PrototypeConfig {
             move_speed: 9.0,
-            acceleration: 36.0,
+            ground_acceleration: 7.0,
             character_mass: 75.0,
-            item_mass: 3.0,
             ..default()
         }
     }
@@ -371,6 +373,11 @@ mod initialization_tests {
     }
 
     fn assert_initialization_logs(contents: &str) {
+        let config = PrototypeConfig::default();
+        let ground_stop_speed_field = format!("ground_stop_speed: {:?}", config.ground_stop_speed);
+        let air_wish_speed_field =
+            format!("air_wish_speed_limit: {:?}", config.air_wish_speed_limit);
+        let jump_speed_field = format!("jump_speed: {:?}", config.jump_speed);
         for (target, message, fields) in [
             (
                 "demo::gameplay",
@@ -380,11 +387,13 @@ mod initialization_tests {
                     "config=",
                     "PrototypeConfig",
                     "move_speed: 9.0",
-                    "acceleration: 36.0",
-                    "braking_acceleration: 45.0",
-                    "air_acceleration: 6.0",
-                    "jump_speed: 5.0",
-                    "gravity: 9.81",
+                    "ground_acceleration: 7.0",
+                    "ground_friction: 5.2",
+                    &ground_stop_speed_field,
+                    "air_acceleration: 12.0",
+                    &air_wish_speed_field,
+                    &jump_speed_field,
+                    "gravity: 20.32",
                     "pickup_radius: 1.8",
                     "hold_offset: Vec3(0.0, 1.0, -0.9)",
                     "ground_y: 0.0",
@@ -392,12 +401,8 @@ mod initialization_tests {
                     "character_mass: 75.0",
                     "character_height: 1.9",
                     "character_radius: 0.32",
-                    "item_mass: 3.0",
                     "physics_engine=\"avian3d\"",
                     "character_body=\"dynamic\"",
-                    "item_body=\"dynamic_free_shared_held\"",
-                    "grip_mode=\"shared_body\"",
-                    "release_mode=\"preserve_velocity\"",
                 ],
             ),
             (

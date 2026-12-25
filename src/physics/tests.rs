@@ -202,7 +202,7 @@ fn simultaneous_pickups_reserve_nearest_box_and_use_available_alternative() {
     }
 }
 
-/// 在控制施力之后施加一次外部冲量，后续步骤仍由正常刹车和碰撞处理。
+/// 水平控制结束后施加一次外部冲量，后续固定步由地面摩擦和碰撞处理。
 fn push_once(
     config: Res<PrototypeConfig>,
     mut pushed: Local<bool>,
@@ -217,7 +217,7 @@ fn push_once(
 }
 
 #[test]
-fn external_impulse_moves_character_before_active_braking_stops_it() {
+fn external_impulse_moves_character_before_ground_friction_stops_it() {
     let mut app = test_app();
     let character = spawn_character(&mut app, Vec3::ZERO);
     step(&mut app, 30);
@@ -241,7 +241,8 @@ fn external_impulse_moves_character_before_active_braking_stops_it() {
     assert!(second_position.x > first_position.x);
     assert!(second_velocity > 0.0 && second_velocity < first_velocity);
 
-    step(&mut app, 12);
+    // 4 m/s 的初速在 60 Hz 参考模型中从开始减速起共需 19 步停稳。
+    step(&mut app, 18);
     assert!(
         app.world()
             .get::<LinearVelocity>(character)

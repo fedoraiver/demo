@@ -1,6 +1,32 @@
 //! 物品交互、共享刚体持握、连续转向与音效反馈的无窗口回归。
 
 use super::*;
+use crate::{physics::item_collision_layers, settings::PrototypeConfig};
+use avian3d::prelude::*;
+
+const ITEM_FIXTURE_MASS_KG: f32 = 3.0;
+const ITEM_FRICTION: f32 = 0.65;
+const ITEM_RESTITUTION: f32 = 0.08;
+const ITEM_ANGULAR_DAMPING: f32 = 0.15;
+
+/// 装配需要独立动态刚体的可搬方块 fixture。
+pub(crate) fn item_body(config: &PrototypeConfig) -> impl Bundle {
+    let size = 2.0 * config.item_half_height;
+    (
+        RigidBody::Dynamic,
+        Collider::cuboid(size, size, size),
+        Mass(ITEM_FIXTURE_MASS_KG),
+        Friction::new(ITEM_FRICTION),
+        Restitution::new(ITEM_RESTITUTION),
+        AngularDamping(ITEM_ANGULAR_DAMPING),
+        item_collision_layers(),
+        CollisionEventsEnabled,
+        // 动态箱体需要覆盖人物与其他动态箱体的高速碰撞。
+        SweptCcd::default().with_filter(CcdFilter::ALL),
+        SpeculativeCcd::default(),
+        TransformInterpolation,
+    )
+}
 
 mod attachment_tests {
     //! 通过真实交互和无窗口物理步检查组合持握的装卸、质量与异常关系生命周期。
@@ -14,7 +40,6 @@ mod attachment_tests {
         physics::{GamePhysicsPlugin, ground_body, item_collision_layers},
         settings::PrototypeConfig,
     };
-    use avian3d::prelude::*;
     use bevy::{ecs::relationship::Relationship, time::TimeUpdateStrategy};
 
     fn app() -> App {
@@ -625,7 +650,10 @@ mod frame_tests {
             .spawn((
                 Character,
                 CharacterIntent::default(),
-                CharacterMotion { grounded: true },
+                CharacterMotion {
+                    grounded: true,
+                    ..default()
+                },
                 character_body(&config),
                 Transform::IDENTITY,
             ))

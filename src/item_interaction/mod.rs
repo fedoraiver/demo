@@ -1,7 +1,6 @@
 //! 物品拾取、共享刚体持握、完整转向碰撞与释放恢复；不自动安装其他项目插件。
 
 mod attachment;
-mod body;
 mod components;
 mod interaction;
 mod lifecycle;
@@ -11,7 +10,6 @@ mod rotation_query;
 mod rotation_sweep;
 mod triangle_plane;
 
-pub(crate) use body::item_body;
 pub(crate) use components::{
     CarryGrip, HeldAttachment, HeldBy, HeldCollider, HeldCollisionProxy, HeldTarget, HoldingItems,
     Item, ItemCollider, Pickable,
@@ -93,3 +91,6 @@ impl Plugin for ItemInteractionPlugin {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::item_body;

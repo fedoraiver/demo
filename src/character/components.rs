@@ -28,7 +28,7 @@ pub struct CharacterIntent {
     pub interact_pending: bool,
 }
 
-/// 接地状态由物理查询派生；实际速度直接读取 Avian 的 LinearVelocity。
+/// 脚底探测供接地判定，主动起跳由实际支撑结束；速度直接读取 Avian。
 #[derive(Component, Default, Clone)]
 #[cfg_attr(
     any(feature = "inspector", feature = "acceptance-test"),
@@ -37,4 +37,6 @@ pub struct CharacterIntent {
 )]
 pub struct CharacterMotion {
     pub grounded: bool,
+    /// 已施加起跳冲量，且本次跳跃尚未得到物理支撑。
+    pub jump_in_flight: bool,
 }

@@ -221,10 +221,10 @@ fn movement_accelerates_brakes_and_diagonal_speed_is_bounded() {
         .0
         .length();
     assert!(first_speed > 0.0 && first_speed < 1.0, "{first_speed}");
-    step(&mut app, 20);
+    step(&mut app, 39);
     let a = app.world().get::<LinearVelocity>(straight).unwrap().0;
     let b = app.world().get::<LinearVelocity>(diagonal).unwrap().0;
-    assert!((a.xz().length() - 4.5).abs() < 0.05, "{a:?}");
+    assert!((a.xz().length() - 6.35).abs() < 0.01, "{a:?}");
     assert!(
         (a.xz().length() - b.xz().length()).abs() < 0.05,
         "{a:?} {b:?}"
@@ -242,7 +242,7 @@ fn movement_accelerates_brakes_and_diagonal_speed_is_bounded() {
         .xz()
         .length();
     assert!(braking > 0.0 && braking < a.xz().length());
-    step(&mut app, 12);
+    step(&mut app, 29);
     assert!(
         app.world()
             .get::<LinearVelocity>(straight)
@@ -297,7 +297,15 @@ fn jump_is_consumed_once_and_gravity_lands_on_collider() {
         .jump_pending = true;
     step(&mut app, 1);
     let velocity = app.world().get::<LinearVelocity>(character).unwrap().y;
-    assert!((velocity - (5.0 - 9.81 / 60.0)).abs() < 0.05, "{velocity}");
+    let config = app.world().resource::<PrototypeConfig>();
+    let expected_speed = config.jump_speed - config.gravity / 60.0;
+    assert!((velocity - expected_speed).abs() < 0.05, "{velocity}");
+    assert!(
+        app.world()
+            .get::<CharacterMotion>(character)
+            .unwrap()
+            .jump_in_flight
+    );
     assert!(
         !app.world()
             .get::<CharacterIntent>(character)
@@ -311,13 +319,63 @@ fn jump_is_consumed_once_and_gravity_lands_on_collider() {
     step(&mut app, 1);
     assert!(app.world().get::<LinearVelocity>(character).unwrap().y < velocity);
     step(&mut app, 100);
+    let motion = app.world().get::<CharacterMotion>(character).unwrap();
+    assert!(motion.grounded);
+    assert!(!motion.jump_in_flight);
+    assert!(app.world().get::<Position>(character).unwrap().y.abs() < 0.03);
+}
+
+#[test]
+fn ground_probe_does_not_brake_or_rejump_before_supporting_contact() {
+    let mut app = test_app();
+    // 较低的起跳速度使脚底探测在实际触地前命中一个固定步。
+    app.world_mut().resource_mut::<PrototypeConfig>().jump_speed = 3.5;
+    let character = spawn_character(&mut app, Vec3::ZERO, default());
+    step(&mut app, 30);
+    app.world_mut()
+        .get_mut::<CharacterIntent>(character)
+        .unwrap()
+        .movement = Vec2::Y;
+    step(&mut app, 40);
+    let before_takeoff = app.world().get::<LinearVelocity>(character).unwrap().xz();
+    {
+        let mut intent = app
+            .world_mut()
+            .get_mut::<CharacterIntent>(character)
+            .unwrap();
+        intent.jump_pending = true;
+        intent.movement = Vec2::ZERO;
+    }
+    step(&mut app, 1);
+    // 起跳同一步松开移动键时，原有水平速度不应受到地面摩擦。
+    let after_takeoff = app.world().get::<LinearVelocity>(character).unwrap().xz();
+    assert!((after_takeoff - before_takeoff).length() < 0.01);
+
+    let probe_before_landing = (0..30).any(|_| {
+        step(&mut app, 1);
+        let motion = app.world().get::<CharacterMotion>(character).unwrap();
+        motion.grounded && motion.jump_in_flight
+    });
+    assert!(probe_before_landing);
+    let velocity_before = app.world().get::<LinearVelocity>(character).unwrap().0;
+    app.world_mut()
+        .get_mut::<CharacterIntent>(character)
+        .unwrap()
+        .jump_pending = true;
+    step(&mut app, 1);
+
+    let velocity_after = app.world().get::<LinearVelocity>(character).unwrap().0;
+    assert!(velocity_after.y < 0.05, "{velocity_after:?}");
     assert!(
-        app.world()
+        (velocity_after.xz() - velocity_before.xz()).length() < 0.01,
+        "{velocity_before:?} -> {velocity_after:?}"
+    );
+    assert!(
+        !app.world()
             .get::<CharacterMotion>(character)
             .unwrap()
-            .grounded
+            .jump_in_flight
     );
-    assert!(app.world().get::<Position>(character).unwrap().y.abs() < 0.03);
 }
 
 #[test]
@@ -345,19 +403,16 @@ fn resting_character_keeps_sleeping_until_movement_wakes_it_in_the_same_step() {
     assert!(!app.world().entity(character).contains::<Sleeping>());
     let position = app.world().get::<Position>(character).unwrap().0;
     let velocity = app.world().get::<LinearVelocity>(character).unwrap().0;
-    let acceleration = app.world().resource::<PrototypeConfig>().acceleration;
+    let config = app.world().resource::<PrototypeConfig>();
     let delta = app.world().resource::<Time<Fixed>>().delta_secs();
-    let substeps = app.world().resource::<SubstepCount>().0 as f32;
-    // 每子步先更新速度再积分位置，首步位移应为等差速度序列之和。
-    let expected_distance = acceleration * delta.powi(2) * (substeps + 1.0) / (2.0 * substeps);
+    let expected_speed = config.ground_acceleration * config.move_speed * delta;
+    // 步首冲量生效后，各子步沿相同的水平速度积分。
+    let expected_distance = expected_speed * delta;
     assert!(
         (position.x - resting_position.x - expected_distance).abs() < 1.0e-5,
         "{position:?}"
     );
-    assert!(
-        (velocity.x - acceleration * delta).abs() < 1.0e-5,
-        "{velocity:?}"
-    );
+    assert!((velocity.x - expected_speed).abs() < 1.0e-5, "{velocity:?}");
 }
 
 #[test]

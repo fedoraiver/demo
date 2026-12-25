@@ -23,7 +23,7 @@ pub(crate) fn character_body(config: &PrototypeConfig) -> impl Bundle {
         character_collider(config),
         Mass(config.character_mass),
         LockedAxes::ROTATION_LOCKED,
-        // 人物的刹车由运动控制力表达，低摩擦避免贴墙时被摩擦卡住。
+        // 地面摩擦由角色控制计算，接触摩擦取零以免重复减速或贴墙时卡住。
         Friction::new(0.0).with_combine_rule(CoefficientCombine::Min),
         Restitution::new(0.0),
         CollisionLayers::new(GamePhysicsLayer::Character, LayerMask::ALL),

@@ -20,7 +20,9 @@ use crate::{
     settings::PrototypeConfig,
 };
 use lifecycle::clear_character_intents;
-use motion::{jump_characters, log_character_velocity, move_characters, update_grounded};
+use motion::{
+    finish_jumps, jump_characters, log_character_velocity, move_characters, update_grounded,
+};
 
 /// 注册角色运动和物理状态记录，不加载窗口、场景或其他项目插件。
 pub(crate) struct CharacterPlugin;
@@ -33,14 +35,14 @@ impl Plugin for CharacterPlugin {
             .add_systems(OnEnter(AppState::Paused), clear_character_intents)
             .add_systems(
                 FixedUpdate,
-                (update_grounded, move_characters, jump_characters)
+                (update_grounded, jump_characters, move_characters)
                     .chain()
                     .in_set(FixedGameplaySystems::Motion)
                     .run_if(gameplay_running),
             )
             .add_systems(
                 FixedPostUpdate,
-                (update_grounded, log_character_velocity)
+                (update_grounded, finish_jumps, log_character_velocity)
                     .chain()
                     .after(PhysicsSystems::Writeback)
                     .run_if(gameplay_running),
@@ -50,10 +52,8 @@ impl Plugin for CharacterPlugin {
 
 /// 记录实际玩法配置；显式保留日志分类，兼容现有过滤设置。
 fn log_configuration(config: Res<PrototypeConfig>) {
-    // 刚体与持握方式属于玩法配置，合并到同一记录便于沿用日志筛选。
     info!(target: "demo::gameplay", ?config,
         physics_engine = "avian3d",
-        character_body = "dynamic", item_body = "dynamic_free_shared_held",
-        grip_mode = "shared_body", release_mode = "preserve_velocity",
+        character_body = "dynamic",
         "Prototype gameplay initialized");
 }

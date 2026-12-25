@@ -4,6 +4,8 @@ import math
 
 from driver import TYPES, assert_that
 
+GROUND_POSITIVE_Z_EDGE_M = 50.0
+
 
 def entities(game, kind, *, strict=True):
     return [row["entity"] for row in game.query(with_=(TYPES[kind],), strict=strict)]
@@ -110,7 +112,7 @@ def prepare_edge_start(game, character, evidence):
         return None
 
     before = game.wait(lambda: settled("before"), "角色接地并在场景内停稳")
-    target = [0.0, before["position"][1], 18.5]
+    target = [0.0, before["position"][1], GROUND_POSITIVE_Z_EDGE_M - 1.5]
     velocity = [0.0, 0.0, 0.0]
     fixture["target"] = {"position": target, "velocity": velocity}
     # 只设置物理初始条件，由固定模拟与插值更新接地和呈现位置。

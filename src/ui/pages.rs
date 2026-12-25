@@ -554,8 +554,8 @@ pub(super) fn help_page(theme: &UiTheme) -> impl Scene + use<> {
                 @help_card(theme, "01", "MOVE & JUMP", "WASD", "Space", "Move", "Jump",
                     "Move relative to the camera. Build up speed, coast to a stop, and jump while grounded.")
                 --
-                @help_card(theme, "02", "CARRY & DROP", "E", "E again", "Pick up", "Release",
-                    "Get close to an object with a clear path. Hold it with physics, then release it to let gravity do the rest.")
+                @help_card(theme, "02", "AIR STRAFE", "A / D", "Mouse", "Strafe", "Turn",
+                    "After takeoff, hold a strafe key and turn the view to the same side. Match your turn to gain speed.")
                 --
                 @help_card(theme, "03", "CAMERA & PAUSE", "Mouse", "Esc", "Look around", "Pause",
                     "Use the mouse to look around in first-person. Press Esc to pause and resume.")
@@ -569,7 +569,7 @@ pub(super) fn help_page(theme: &UiTheme) -> impl Scene + use<> {
                 flex_shrink: 0.0,
             }
             Children [
-                @label(theme, "Move, jump and carry objects to test the scene.", 19.0, INK)
+                @label(theme, "Test movement and jumping around the fixed blocks.", 19.0, INK)
                 Node { flex_grow: 1.0 }
                 --
                 @small_button(theme, "Back", UiAction::Back, 0)

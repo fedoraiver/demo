@@ -4,8 +4,8 @@ import math
 
 from driver import TYPES, assert_that, run
 from gameplay import (
-    camera_sample, camera_view, look_relative, motion, position, prepare_edge_start,
-    session_entities, start_session, state,
+    GROUND_POSITIVE_Z_EDGE_M, camera_sample, camera_view, look_relative, motion, position,
+    prepare_edge_start, session_entities, start_session, state,
 )
 
 
@@ -221,7 +221,8 @@ def fall_from_edge(game, character, evidence, *, before_walk=None):
         current = motion(game, character)
         evidence["last_position"] = current
         _, height, z_position = current["position"]
-        if z_position > 20.0 and height <= start[1] - 0.5 and current["velocity"][1] < -0.5:
+        if (z_position > GROUND_POSITIVE_Z_EDGE_M and height <= start[1] - 0.5
+                and current["velocity"][1] < -0.5):
             return current
         return None
 
