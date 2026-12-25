@@ -39,7 +39,10 @@ pub(super) fn sync_held_physics(
             .get()
             .and_then(|proxy| proxies.get_mut(proxy).ok())
         {
-            *proxy.local = ColliderTransform::from(item.attachment.local_pose);
+            // 局部姿态变化会触发质量重算，持有者移动时仍需同步世界姿态。
+            proxy
+                .local
+                .set_if_neq(ColliderTransform::from(item.attachment.local_pose));
             proxy.position.0 = pose.translation;
             proxy.rotation.0 = pose.rotation;
             *proxy.transform = pose;

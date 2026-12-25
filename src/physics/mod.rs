@@ -97,7 +97,12 @@ fn wake_changed_bodies(
 
 /// 检查器修改重力参数后，在本固定步求解前更新唯一的重力资源。
 fn sync_gravity(config: Res<PrototypeConfig>, mut gravity: ResMut<Gravity>) {
-    if config.is_changed() {
-        gravity.0 = Vec3::NEG_Y * config.gravity;
+    if !config.is_changed() {
+        return;
+    }
+    // Avian 在 Gravity 标记变更时唤醒所有休眠岛，其他配置的编辑应保持休眠。
+    let desired = Vec3::NEG_Y * config.gravity;
+    if gravity.0 != desired {
+        gravity.0 = desired;
     }
 }

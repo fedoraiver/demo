@@ -296,6 +296,12 @@ fn draft_preserves_unedited_sensitivity_precision_while_other_fields_change() {
         draft.to_settings().unwrap().camera.mouse_sensitivity,
         0.0037407
     );
+    // 主动选中显示值时，即使文字相同，也要应用量化后的新角速度。
+    assert!(draft.set_sensitivity_multiplier(4.99));
+    assert_eq!(
+        draft.to_settings().unwrap().camera.mouse_sensitivity,
+        4.99 * MOUSE_SENSITIVITY_PER_UNIT
+    );
 
     let mut draft = SettingsDraft::from_settings(&custom);
     assert!(draft.set_sensitivity_multiplier(1.25));
