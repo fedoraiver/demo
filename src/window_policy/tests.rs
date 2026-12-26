@@ -17,13 +17,42 @@ fn primary_window_has_supported_aspect_and_minimum_size() {
 
 #[test]
 fn headless_policy_does_not_require_native_window_or_create_one() {
+    use bevy::{
+        ecs::schedule::SingleThreadedExecutor,
+        log::{tracing, tracing_subscriber},
+    };
+    use std::{fs, path::PathBuf};
+
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, WindowPolicyPlugin));
+    app.add_plugins((MinimalPlugins, WindowPolicyPlugin))
+        .edit_schedule(Startup, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
     let entity = app
         .world_mut()
         .spawn((primary_window(), PrimaryWindow))
         .id();
-    app.update();
+    let directory =
+        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../tmp");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("window-policy-test-{}.log", uuid::Uuid::new_v4()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(fs::File::create_new(&path).unwrap())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || app.update());
+    let logs = fs::read_to_string(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(
+        logs.lines().any(|line| {
+            line.contains("Window policy initialized")
+                && line.contains("initial_width=1280")
+                && line.contains("initial_height=720")
+                && line.contains("min_width=960")
+                && line.contains("min_height=540")
+        }),
+        "{logs}"
+    );
     assert_eq!(
         app.world()
             .get::<Window>(entity)
@@ -36,6 +65,32 @@ fn headless_policy_does_not_require_native_window_or_create_one() {
         app.world_mut().query::<&Window>().iter(app.world()).count(),
         1
     );
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[test]
+fn failed_native_installation_record_is_scoped_to_the_window_entity() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, WindowPolicyPlugin));
+    let window = app
+        .world_mut()
+        .spawn((primary_window(), PrimaryWindow))
+        .id();
+    // 模拟此前失败留下的记录，使用实际 PreUpdate 验证实体销毁后的清理。
+    app.world_mut()
+        .non_send_mut::<NativePolicies>()
+        .failed
+        .insert(window);
+    app.update();
+    assert!(
+        app.world()
+            .non_send::<NativePolicies>()
+            .failed
+            .contains(&window)
+    );
+    app.world_mut().despawn(window);
+    app.update();
+    assert!(app.world().non_send::<NativePolicies>().failed.is_empty());
 }
 
 mod geometry_tests {

@@ -324,6 +324,88 @@ fn jump_is_consumed_once_and_gravity_lands_on_collider() {
 }
 
 #[test]
+fn sleeping_character_jumps_in_the_first_step_and_records_landing() {
+    use bevy::{
+        ecs::schedule::SingleThreadedExecutor,
+        log::{tracing, tracing_subscriber},
+    };
+    use std::{fs, path::PathBuf};
+
+    let directory = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../tmp/character-log-tests");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{}.log", uuid::Uuid::new_v4()));
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(fs::File::create_new(&path).unwrap())
+        .finish();
+
+    tracing::subscriber::with_default(subscriber, || {
+        let mut app = test_app();
+        // 保留真实的固定调度和回写顺序，使局部日志订阅者在测试线程上收到记录。
+        app.edit_schedule(FixedUpdate, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        })
+        .edit_schedule(FixedPostUpdate, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
+        let character = spawn_character(&mut app, Vec3::Y, default());
+        step(&mut app, 120);
+        let world = app.world();
+        assert!(world.entity(character).contains::<Sleeping>());
+        assert!(world.get::<CharacterMotion>(character).unwrap().grounded);
+        let resting_height = world.get::<Position>(character).unwrap().y;
+
+        app.world_mut()
+            .get_mut::<CharacterIntent>(character)
+            .unwrap()
+            .jump_pending = true;
+        step(&mut app, 1);
+        let world = app.world();
+        assert!(!world.entity(character).contains::<Sleeping>());
+        assert!(!world.get::<CharacterMotion>(character).unwrap().grounded);
+        assert!(world.get::<LinearVelocity>(character).unwrap().y > 0.0);
+        assert!(world.get::<Position>(character).unwrap().y > resting_height);
+
+        app.world_mut()
+            .get_mut::<CharacterIntent>(character)
+            .unwrap()
+            .jump_pending = true;
+        step(&mut app, 101);
+        assert!(
+            app.world()
+                .get::<CharacterMotion>(character)
+                .unwrap()
+                .grounded
+        );
+    });
+
+    let logs = fs::read_to_string(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(logs.contains("reason=\"support_probe\""), "{logs}");
+    assert_eq!(logs.matches("Character jumped").count(), 1, "{logs}");
+    let (_, after_jump) = logs.split_once("Character jumped").unwrap();
+    let (_, after_airborne_request) = after_jump.split_once("Jump request ignored").unwrap();
+    assert!(
+        after_airborne_request.contains("Character landed"),
+        "{logs}"
+    );
+    assert!(
+        after_airborne_request.contains("landing_velocity="),
+        "{logs}"
+    );
+    let samples: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains("physics_sample"))
+        .collect();
+    assert!((6..=9).contains(&samples.len()), "{logs}");
+    assert!(samples.iter().any(|line| line.contains("grounded=true")));
+    assert!(samples.iter().any(|line| line.contains("grounded=false")));
+}
+
+#[test]
 fn jump_system_only_marks_intent_changed_when_consuming_a_request() {
     let mut app = test_app();
     let character = spawn_character(&mut app, Vec3::Y * 5.0, default());

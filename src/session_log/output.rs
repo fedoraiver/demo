@@ -81,6 +81,14 @@ impl QueuedWriter {
         self.barrier(Barrier::Sync)
     }
 
+    #[cfg(test)]
+    pub(super) fn disconnect_receiver_for_test(&self) {
+        // 断开测试工作线程的接收端，同时保留调用者持有的写入器与队列状态。
+        let (sender, receiver) = mpsc::channel();
+        drop(receiver);
+        self.queue.lock().unwrap().sender = sender;
+    }
+
     fn failure(&self) -> io::Result<()> {
         failure_result(&self.failure)
     }

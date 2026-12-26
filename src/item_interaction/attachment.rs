@@ -79,12 +79,16 @@ pub(super) fn finish_attachments(
         let Ok((holder_mass, base_mass)) = holders.get(holder) else {
             continue;
         };
-        if base_mass.is_none() {
+        // 旧箱销毁后同一步可以挂接新箱，此时 Mass 仍含旧箱的质量。
+        let unloaded_mass = if let Some(base_mass) = base_mass {
+            base_mass.mass
+        } else {
             commands.entity(holder).insert(CarryBaseMass {
                 mass: holder_mass.0,
             });
-        }
-        let combined_mass = holder_mass.0 + item.mass.0;
+            holder_mass.0
+        };
+        let combined_mass = unloaded_mass + item.mass.0;
         commands.entity(holder).insert(Mass(combined_mass));
         // RigidBodyColliders 的 linked_spawn 会销毁附属碰撞，因此使用代理保护独立业务箱。
         // 代理复制真实形状和表面配置，不含模型子树，也没有第二个 Dynamic。

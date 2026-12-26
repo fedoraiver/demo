@@ -2,6 +2,26 @@
 
 use super::*;
 
+fn capture_carry_logs(run: impl FnOnce()) -> String {
+    use bevy::log::{tracing, tracing_subscriber};
+    use std::{fs, path::PathBuf};
+
+    let directory = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../tmp/carry-log-tests");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{}.log", uuid::Uuid::new_v4()));
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(fs::File::create_new(&path).unwrap())
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let logs = fs::read_to_string(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    logs
+}
+
 mod attachment_tests {
     //! 通过真实交互和无窗口物理步检查组合持握的装卸、质量与异常关系生命周期。
 
@@ -11,11 +31,14 @@ mod attachment_tests {
     use crate::{
         character::{Character, CharacterIntent, CharacterMotion, CharacterPlugin},
         game_flow::configure_feature_order,
-        physics::{GamePhysicsPlugin, ground_body, item_collision_layers},
+        physics::{GamePhysicsPlugin, ground_body, item_collision_layers, world_collision_layers},
         settings::PrototypeConfig,
     };
     use avian3d::prelude::*;
-    use bevy::{ecs::relationship::Relationship, time::TimeUpdateStrategy};
+    use bevy::{
+        ecs::{relationship::Relationship, system::RunSystemOnce},
+        time::TimeUpdateStrategy,
+    };
 
     fn app() -> App {
         let mut app = App::new();
@@ -151,6 +174,220 @@ mod attachment_tests {
     }
 
     #[test]
+    fn ceiling_blocking_grip_alignment_releases_the_box_after_waiting() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        let ceiling = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Collider::cuboid(2.0, 0.1, 1.2),
+                world_collision_layers(),
+                Transform::from_xyz(0.0, 0.88, -1.15),
+            ))
+            .id();
+        steps(&mut app, 30);
+        let mass_before = app.world().get::<Mass>(holder).unwrap().0;
+        let height_before = app.world().get::<Position>(item).unwrap().0.y;
+
+        // 天花板在拾取视线上方，只阻挡箱体向上对齐的路径。
+        pick_up(&mut app, holder);
+        let proxy = app
+            .world()
+            .get::<ItemCollider>(item)
+            .unwrap()
+            .get()
+            .unwrap();
+        steps(&mut app, 8);
+        let world = app.world();
+        assert_eq!(world.get::<HeldBy>(item).unwrap().get(), holder);
+        let box_height = world.get::<Position>(item).unwrap().0.y;
+        assert!(box_height > height_before + 0.05);
+        assert!(
+            box_height < 0.55,
+            "The box entered the ceiling: {box_height}"
+        );
+
+        steps(&mut app, 30);
+        let world = app.world();
+        assert!(world.get::<HeldBy>(item).is_none());
+        assert!(world.get::<HeldTarget>(item).is_none());
+        assert!(world.get_entity(proxy).is_err());
+        assert_eq!(world.get::<RigidBody>(item), Some(&RigidBody::Dynamic));
+        assert_eq!(world.get::<ColliderOf>(item).unwrap().body, item);
+        assert_eq!(world.get::<Mass>(holder).unwrap().0, mass_before);
+
+        app.world_mut().despawn(ceiling);
+        steps(&mut app, 2);
+        pick_up(&mut app, holder);
+        steps(&mut app, 60);
+        let world = app.world();
+        assert_eq!(world.get::<HeldBy>(item).unwrap().get(), holder);
+        let relative_height =
+            world.get::<Position>(item).unwrap().0.y - world.get::<Position>(holder).unwrap().0.y;
+        assert!((relative_height - 1.3).abs() < 0.01);
+    }
+
+    #[test]
+    fn removing_the_character_role_releases_the_box_from_a_live_holder() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        steps(&mut app, 30);
+        let mass_before = app.world().get::<Mass>(holder).unwrap().0;
+        pick_up(&mut app, holder);
+        steps(&mut app, 60);
+        let proxy = app
+            .world()
+            .get::<ItemCollider>(item)
+            .unwrap()
+            .get()
+            .unwrap();
+        assert_eq!(app.world().get::<HeldBy>(item).unwrap().get(), holder);
+
+        // 只移除角色标记，保留实体和已有关系，让固定步负责清理失效持有者。
+        app.world_mut().entity_mut(holder).remove::<Character>();
+        assert_eq!(app.world().get::<HeldBy>(item).unwrap().get(), holder);
+        steps(&mut app, 1);
+
+        let world = app.world();
+        assert!(world.get::<HeldBy>(item).is_none());
+        assert!(world.get::<HeldTarget>(item).is_none());
+        assert!(world.get::<HoldingItems>(holder).is_none());
+        assert!(world.get_entity(proxy).is_err());
+        assert_eq!(world.get::<RigidBody>(item), Some(&RigidBody::Dynamic));
+        assert_eq!(world.get::<ColliderOf>(item).unwrap().body, item);
+        assert_eq!(world.get::<Mass>(holder).unwrap().0, mass_before);
+    }
+
+    #[test]
+    fn attachment_waits_for_the_holder_mass_before_registering_shared_collision() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        steps(&mut app, 30);
+        let base_mass = *app.world().get::<Mass>(holder).unwrap();
+        app.world_mut().entity_mut(holder).remove::<Mass>();
+
+        // 持有关系先建立，缺少人物质量时暂不向共享刚体登记碰撞代理。
+        pick_up(&mut app, holder);
+        let world = app.world();
+        assert_eq!(world.get::<HeldBy>(item).unwrap().get(), holder);
+        let proxy = world.get::<ItemCollider>(item).unwrap().get().unwrap();
+        assert!(world.get::<ColliderOf>(proxy).is_none());
+        assert!(world.get::<ColliderDisabled>(item).is_some());
+
+        app.world_mut().entity_mut(holder).insert(base_mass);
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<ColliderOf>(proxy).unwrap().body, holder);
+        assert_eq!(world.get::<Mass>(holder).unwrap().0, base_mass.0 + 3.0);
+        pick_up(&mut app, holder);
+        let world = app.world();
+        assert_eq!(world.get::<Mass>(holder).unwrap().0, base_mass.0);
+        assert!(world.get_entity(proxy).is_err());
+        assert_eq!(world.get::<ColliderOf>(item).unwrap().body, item);
+    }
+
+    #[test]
+    fn incomplete_holder_pose_defers_held_alignment_and_physics_sync() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        steps(&mut app, 30);
+        pick_up(&mut app, holder);
+        steps(&mut app, 60);
+
+        let world = app.world_mut();
+        let holder_position = *world.get::<Position>(holder).unwrap();
+        let held_position = *world.get::<Position>(item).unwrap();
+        let held_pose = world.get::<HeldAttachment>(item).unwrap().local_pose;
+        let proxy = world.get::<ItemCollider>(item).unwrap().get().unwrap();
+        world.get_mut::<CarryGrip>(item).unwrap().offset.y += 0.25;
+        world.entity_mut(holder).remove::<Position>();
+
+        // 持有者姿态暂缺时，两项同步保留箱体和代理的最后有效位置。
+        world.run_system_once(align_attachments).unwrap();
+        world.run_system_once(sync_held_physics).unwrap();
+        assert_eq!(
+            world.get::<HeldAttachment>(item).unwrap().local_pose,
+            held_pose
+        );
+        assert_eq!(world.get::<Position>(item), Some(&held_position));
+        assert_eq!(world.get::<Position>(proxy), Some(&held_position));
+
+        world.entity_mut(holder).insert(holder_position);
+        app.update();
+        let world = app.world();
+        let aligned = world.get::<HeldAttachment>(item).unwrap().local_pose;
+        assert!(aligned.translation.y > held_pose.translation.y);
+        assert_eq!(world.get::<Position>(item), world.get::<Position>(proxy));
+    }
+
+    #[test]
+    fn physics_sync_skips_a_proxy_that_has_lost_its_carry_marker() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        steps(&mut app, 30);
+        pick_up(&mut app, holder);
+        steps(&mut app, 60);
+
+        let world = app.world_mut();
+        let proxy = world.get::<ItemCollider>(item).unwrap().get().unwrap();
+        let before = *world.get::<Position>(proxy).unwrap();
+        world.entity_mut(proxy).remove::<HeldCollisionProxy>();
+        let movement = Vec3::X * 0.25;
+        world.get_mut::<Position>(holder).unwrap().0 += movement;
+        // 零固定步呈现仍可同步业务箱，已失去代理身份的碰撞体留给固定步清理。
+        world.run_system_once(sync_held_physics).unwrap();
+        assert_eq!(world.get::<Position>(proxy), Some(&before));
+        assert!(
+            world
+                .get::<Position>(item)
+                .unwrap()
+                .0
+                .abs_diff_eq(before.0 + movement, 0.0001)
+        );
+
+        app.update();
+        let world = app.world();
+        assert!(world.get::<HeldBy>(item).is_none());
+        assert!(world.get_entity(proxy).is_err());
+        assert_eq!(world.get::<ColliderOf>(item).unwrap().body, item);
+    }
+
+    #[test]
+    fn release_request_is_consumed_when_the_held_body_has_no_motion_snapshot() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        steps(&mut app, 30);
+        pick_up(&mut app, holder);
+        steps(&mut app, 60);
+
+        let world = app.world_mut();
+        let proxy = world.get::<ItemCollider>(item).unwrap().get().unwrap();
+        let velocity = *world.get::<LinearVelocity>(item).unwrap();
+        world.entity_mut(item).remove::<LinearVelocity>();
+        world
+            .get_mut::<CharacterIntent>(holder)
+            .unwrap()
+            .interact_pending = true;
+        world.run_system_once(handle_interaction).unwrap();
+        assert!(
+            !world
+                .get::<CharacterIntent>(holder)
+                .unwrap()
+                .interact_pending
+        );
+        assert_eq!(world.get::<HeldBy>(item).unwrap().get(), holder);
+        assert_eq!(world.get::<ColliderOf>(proxy).unwrap().body, holder);
+
+        world.entity_mut(item).insert(velocity);
+        app.update();
+        assert!(app.world().get::<HeldBy>(item).is_some());
+        pick_up(&mut app, holder);
+        assert!(app.world().get::<HeldBy>(item).is_none());
+        assert!(app.world().get_entity(proxy).is_err());
+    }
+
+    #[test]
     fn unloading_preserves_the_supplied_safe_world_pose_and_motion() {
         let mut app = app();
         let (holder, item) = actors(&mut app);
@@ -209,6 +446,9 @@ mod attachment_tests {
                 .get::<ItemCollider>(item)
                 .and_then(ItemCollider::get)
                 .unwrap();
+            let unrelated_character = app.world_mut().spawn(Character).id();
+            app.world_mut().despawn(unrelated_character);
+            assert_eq!(app.world().get::<ColliderOf>(proxy).unwrap().body, holder);
             if despawn_holder {
                 app.world_mut().despawn(holder);
             } else {
@@ -237,9 +477,21 @@ mod attachment_tests {
     #[test]
     fn held_item_destruction_restores_holder_mass_and_collider_inventory() {
         let mut app = app();
+        app.edit_schedule(FixedUpdate, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
         let (holder, item) = actors(&mut app);
         steps(&mut app, 30);
-        pick_up(&mut app, holder);
+        let pickup = capture_carry_logs(|| pick_up(&mut app, holder));
+        assert!(
+            pickup.contains("reason=\"interact_action_pickup\""),
+            "{pickup}"
+        );
+        assert!(
+            pickup.contains("reason=\"carry_attachment_ready\""),
+            "{pickup}"
+        );
+        assert!(pickup.contains("body_mass=78"), "{pickup}");
         steps(&mut app, 60);
         assert_eq!(app.world().get::<Mass>(holder).unwrap().0, 78.0);
         let proxy = app
@@ -247,8 +499,24 @@ mod attachment_tests {
             .get::<ItemCollider>(item)
             .and_then(ItemCollider::get)
             .unwrap();
-        app.world_mut().despawn(item);
-        app.update();
+        // 释放排队后，若箱体先被销毁，旧请求不得重新建立刚体或妨碍清理。
+        let mut schedule = Schedule::default();
+        schedule.add_systems(move |mut commands: Commands| {
+            commands.entity(item).despawn();
+            commands.queue(ReleaseHeldItem {
+                item,
+                pose: Transform::IDENTITY,
+                linear_velocity: Vec3::ZERO,
+                angular_velocity: Vec3::ZERO,
+                reason: "interact_action_release",
+            });
+        });
+        schedule.run(app.world_mut());
+        let cleanup = capture_carry_logs(|| app.update());
+        assert!(
+            cleanup.contains("reason=\"held_item_missing\""),
+            "{cleanup}"
+        );
         let world = app.world();
         assert!(world.get_entity(item).is_err());
         assert!(world.get_entity(proxy).is_err());
@@ -263,6 +531,86 @@ mod attachment_tests {
         );
         app.update();
         assert_eq!(app.world().get::<Mass>(holder).unwrap().0, 75.0);
+    }
+
+    #[test]
+    fn replacement_pickup_in_the_same_step_does_not_retain_the_destroyed_item_mass() {
+        let mut app = app();
+        let (holder, first) = actors(&mut app);
+        steps(&mut app, 30);
+        let base = app.world().get::<Mass>(holder).unwrap().0;
+        pick_up(&mut app, holder);
+        steps(&mut app, 60);
+        let old_proxy = app
+            .world()
+            .get::<ItemCollider>(first)
+            .unwrap()
+            .get()
+            .unwrap();
+
+        let mut config = app.world().resource::<PrototypeConfig>().clone();
+        config.item_mass = 5.0;
+        let replacement = app
+            .world_mut()
+            .spawn((
+                Item,
+                Pickable,
+                Transform::from_xyz(1.1, 0.3, 0.0),
+                item_body(&config),
+            ))
+            .id();
+        steps(&mut app, 30);
+        let replacement_mass = app.world().get::<Mass>(replacement).unwrap().0;
+
+        // 原箱销毁和新拾取之间没有固定步，旧代理回收与新挂接在同一步提交。
+        app.world_mut().despawn(first);
+        pick_up(&mut app, holder);
+        let world = app.world();
+        assert_eq!(world.get::<HeldBy>(replacement).unwrap().get(), holder);
+        assert!(world.get_entity(old_proxy).is_err());
+        assert_eq!(
+            world.get::<Mass>(holder).unwrap().0,
+            base + replacement_mass
+        );
+        assert!(
+            (world.get::<ComputedMass>(holder).unwrap().value() - base - replacement_mass).abs()
+                < 0.001
+        );
+        let new_proxy = world
+            .get::<ItemCollider>(replacement)
+            .unwrap()
+            .get()
+            .unwrap();
+        assert_eq!(world.get::<ColliderOf>(new_proxy).unwrap().body, holder);
+
+        pick_up(&mut app, holder);
+        let world = app.world();
+        assert_eq!(world.get::<Mass>(holder).unwrap().0, base);
+        assert!(world.get_entity(new_proxy).is_err());
+        assert_eq!(
+            world.get::<ColliderOf>(replacement).unwrap().body,
+            replacement
+        );
+    }
+
+    #[test]
+    fn orphaned_target_without_an_attachment_restores_a_free_body() {
+        let mut app = app();
+        let (holder, item) = actors(&mut app);
+        steps(&mut app, 30);
+        pick_up(&mut app, holder);
+        assert!(app.world().get::<ColliderDisabled>(item).is_some());
+        // 外部移除挂接记录后，残留目标仍须解除，不能使原物品继续失去碰撞。
+        app.world_mut()
+            .entity_mut(item)
+            .remove::<(HeldBy, HeldAttachment)>();
+        assert!(app.world().get::<HeldTarget>(item).is_some());
+        app.update();
+        let world = app.world();
+        assert!(world.get::<HeldTarget>(item).is_none());
+        assert!(world.get::<ColliderDisabled>(item).is_none());
+        assert_eq!(world.get::<RigidBody>(item), Some(&RigidBody::Dynamic));
+        assert_eq!(world.get::<ColliderOf>(item).unwrap().body, item);
     }
 
     #[test]
@@ -480,6 +828,7 @@ mod attachment_tests {
 mod frame_tests {
     //! 在实际帧末核对整体持箱与释放，不安装窗口后端、渲染器或完整游戏。
 
+    use super::{HeldAttachment, capture_carry_logs};
     use crate::character::character_body;
     use crate::item_interaction::item_body;
     use std::time::Duration;
@@ -890,8 +1239,51 @@ mod frame_tests {
         assert_blocked_turn_arc_releases(std::f32::consts::TAU);
     }
 
+    #[test]
+    fn stale_holding_relation_does_not_block_turning_before_fixed_cleanup() {
+        let mut fixture = carry_fixture(None);
+        fixture
+            .app
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        let world = fixture.app.world_mut();
+        let before = world.get::<Rotation>(fixture.character).unwrap().0;
+        let position = *world.get::<Position>(fixture.item).unwrap();
+        let fixed_before = world.resource::<Time<Fixed>>().elapsed();
+        let proxy = world
+            .get::<ItemCollider>(fixture.item)
+            .unwrap()
+            .get()
+            .unwrap();
+        // 逐帧朝向检查先遇到失效挂接，固定步尚未机会清理持有关系。
+        world.entity_mut(fixture.item).remove::<HeldAttachment>();
+        world.write_message(MouseMotion {
+            delta: Vec2::X * 100.0,
+        });
+        fixture.app.update();
+        let world = fixture.app.world();
+        assert_eq!(world.resource::<Time<Fixed>>().elapsed(), fixed_before);
+        assert_ne!(world.get::<Rotation>(fixture.character).unwrap().0, before);
+        assert_eq!(world.get::<Position>(fixture.item), Some(&position));
+        assert!(world.get::<HeldBy>(fixture.item).is_some());
+
+        fixture
+            .app
+            .insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
+        fixture.app.update();
+        let world = fixture.app.world();
+        assert!(world.get::<HeldBy>(fixture.item).is_none());
+        assert!(world.get_entity(proxy).is_err());
+        assert_eq!(
+            world.get::<ColliderOf>(fixture.item).unwrap().body,
+            fixture.item
+        );
+    }
+
     fn assert_blocked_turn_arc_releases(angle: f32) {
         let mut fixture = carry_fixture(None);
+        fixture.app.edit_schedule(RunFixedMainLoop, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
         let character_position = fixture
             .app
             .world()
@@ -901,6 +1293,7 @@ mod frame_tests {
         // 障碍位于输入方向圆弧扫过的中段，起点和终点均空；只检查最终角度会漏掉阻挡。
         let obstacle_x = if angle > 0.0 { -0.9 } else { 0.9 };
         fixture.app.world_mut().spawn((
+            Name::new("Turn arc obstacle"),
             RigidBody::Static,
             Collider::cuboid(0.18, 1.0, 0.18),
             world_collision_layers(),
@@ -945,7 +1338,16 @@ mod frame_tests {
         world.write_message(MouseMotion {
             delta: Vec2::X * (-angle / sensitivity),
         });
-        fixture.app.update();
+        let logs = capture_carry_logs(|| fixture.app.update());
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("Held item turn blocked")
+                    && line.contains("reason=\"turn_collision\"")
+                    && line.contains("blocker_name=\"Turn arc obstacle\"")
+            }),
+            "{logs}"
+        );
+        assert!(logs.contains("Carryable item released"), "{logs}");
         let world = fixture.app.world();
         assert_eq!(world.resource::<Time<Fixed>>().elapsed(), fixed_before);
         assert!(
@@ -1004,7 +1406,7 @@ mod frame_tests {
 mod interaction_tests {
     //! 真实交互与共享刚体回归，检查对齐、受阻和关系异常后的释放。
 
-    use super::handle_interaction;
+    use super::{capture_carry_logs, handle_interaction};
     use crate::character::character_body;
     use crate::item_interaction::item_body;
     use crate::{
@@ -1082,6 +1484,43 @@ mod interaction_tests {
             .unwrap()
             .interact_pending = true;
         step(app, 1);
+    }
+
+    #[test]
+    fn out_of_range_pickup_is_consumed_and_needs_a_fresh_request_after_range_changes() {
+        let mut app = test_app();
+        app.edit_schedule(FixedUpdate, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+        let character = spawn_character(&mut app, Vec3::ZERO, default());
+        let item = spawn_item(&mut app, Vec3::new(0.0, 0.3, -2.2));
+        step(&mut app, 30);
+        app.world_mut()
+            .resource_mut::<PrototypeConfig>()
+            .pickup_radius = 1.8;
+
+        let rejected = capture_carry_logs(|| interact(&mut app, character));
+        assert!(
+            rejected.contains("reason=\"no_visible_pickable_in_range\""),
+            "{rejected}"
+        );
+        let world = app.world();
+        assert!(world.get::<HeldBy>(item).is_none());
+        assert_eq!(world.get::<RigidBody>(item), Some(&RigidBody::Dynamic));
+        assert!(
+            !world
+                .get::<CharacterIntent>(character)
+                .unwrap()
+                .interact_pending
+        );
+
+        app.world_mut()
+            .resource_mut::<PrototypeConfig>()
+            .pickup_radius = 2.5;
+        step(&mut app, 1);
+        assert!(app.world().get::<HeldBy>(item).is_none());
+        interact(&mut app, character);
+        assert_eq!(app.world().get::<HeldBy>(item).unwrap().holder, character);
     }
 
     #[test]
@@ -1348,14 +1787,18 @@ mod rotation_tests {
     use super::{
         CarryRotationQuery,
         rotation_motion::{pivot_motion, pose_motion, rotation_motion},
-        rotation_sweep::path_hits,
+        rotation_sweep::{CarryPathDispatcher, path_hits},
+        triangle_plane::stays_outside_triangle_plane,
     };
     use crate::game_flow::configure_feature_order;
     use crate::physics::world_collision_layers;
     use avian3d::{
         parry::{
             math::Pose,
-            query::{DefaultQueryDispatcher, NonlinearRigidMotion, QueryDispatcher, details},
+            query::{
+                DefaultQueryDispatcher, NonlinearRigidMotion, QueryDispatcher, ShapeCastOptions,
+                details,
+            },
         },
         prelude::*,
     };
@@ -1491,6 +1934,97 @@ mod rotation_tests {
     }
 
     #[test]
+    fn unsupported_shape_pairs_are_not_treated_as_clear_paths() {
+        let motion = motion_to(FRAC_PI_2);
+        let sphere = Collider::sphere(0.2);
+        let plane = Collider::half_space(Vec3::Y);
+        let below_sweep = Pose::IDENTITY;
+        // 半空间与球体的起点查询可用，但连续转动尚不支持半空间。
+        assert!(!intersects_at(&motion, &sphere, &plane, below_sweep, 0.0));
+        assert!(path_hits(&motion, &sphere, &plane, below_sweep));
+
+        // 连起点相交都不支持时，同样不能用该结果证明路径分离。
+        let first = plane.shape_scaled();
+        assert!(
+            DefaultQueryDispatcher
+                .intersection_test(&Pose::IDENTITY, first.as_ref(), first.as_ref())
+                .is_err()
+        );
+        assert!(path_hits(&motion, &plane, &plane, below_sweep));
+    }
+
+    #[test]
+    fn carry_dispatcher_preserves_standard_sphere_queries() {
+        let dispatcher = CarryPathDispatcher {
+            initial_plane: None,
+        };
+        let collider = Collider::sphere(1.0);
+        let sphere = collider.shape_scaled().as_ref();
+        // 两个单位球在相距 3 m 时净距为 1 m，相距 1.5 m 时穿入 0.5 m。
+        let separated = Pose::from_parts(Vec3::X * 3.0, Quat::IDENTITY);
+        let overlapping = Pose::from_parts(Vec3::X * 1.5, Quat::IDENTITY);
+        assert!(
+            !dispatcher
+                .intersection_test(&separated, sphere, sphere)
+                .unwrap()
+                .intersecting
+        );
+        assert!(
+            dispatcher
+                .intersection_test(&overlapping, sphere, sphere)
+                .unwrap()
+                .intersecting
+        );
+        let distance = dispatcher.distance(&separated, sphere, sphere).unwrap();
+        assert!((distance.distance - 1.0).abs() < 0.00001);
+        let contact = dispatcher
+            .contact(&overlapping, sphere, sphere, 0.0)
+            .unwrap()
+            .unwrap();
+        assert!((contact.dist + 0.5).abs() < 0.00001);
+        assert!(contact.normal1.abs_diff_eq(Vec3::X, 0.00001));
+
+        let cast = |time| {
+            dispatcher
+                .cast_shapes(
+                    &separated,
+                    Vec3::NEG_X,
+                    sphere,
+                    sphere,
+                    ShapeCastOptions::with_max_time_of_impact(time),
+                )
+                .unwrap()
+        };
+        assert!(cast(0.9).is_none());
+        assert!((cast(1.1).unwrap().time_of_impact - 1.0).abs() < 0.00001);
+    }
+
+    #[test]
+    fn triangle_plane_proof_defers_a_compound_to_its_child_shapes() {
+        let motion = motion_to(FRAC_PI_2);
+        let compound = Collider::compound(vec![
+            (Vec3::ZERO, Quat::IDENTITY, Collider::sphere(0.3)),
+            (Vec3::X * 0.4, Quat::IDENTITY, Collider::sphere(0.2)),
+        ]);
+        let ground = Collider::triangle(
+            Vec3::new(-5.0, 0.0, -5.0),
+            Vec3::new(5.0, 0.0, -5.0),
+            Vec3::new(0.0, 0.0, 5.0),
+        );
+        let ground_motion = NonlinearRigidMotion::constant_position(Pose::IDENTITY);
+        assert!(!stays_outside_triangle_plane(
+            &ground_motion,
+            ground.shape_scaled().as_ref(),
+            &motion,
+            compound.shape_scaled().as_ref(),
+            0.0,
+            1.0,
+            None,
+        ));
+        assert!(!path_hits(&motion, &compound, &ground, Pose::IDENTITY));
+    }
+
+    #[test]
     fn existing_ground_contact_remains_tangential_during_horizontal_turn() {
         let collider = Collider::cuboid(0.4, 0.4, 0.4);
         let local = ColliderTransform {
@@ -1622,6 +2156,46 @@ mod rotation_tests {
             )]),
             -0.62,
         );
+    }
+
+    #[test]
+    fn capsule_sweep_respects_clearance_from_either_triangle_winding() {
+        let capsule = Collider::capsule(0.1, 0.3);
+        let start = Transform::from_xyz(0.0, 0.251, -0.25);
+        let yaw = Quat::from_rotation_y(FRAC_PI_2);
+        let clear = pose_motion(
+            start,
+            Transform::from_xyz(0.0, 0.251, 0.25).with_rotation(yaw),
+        )
+        .unwrap();
+        let blocked = pose_motion(
+            start,
+            Transform::from_xyz(0.0, 0.20, 0.25).with_rotation(yaw),
+        )
+        .unwrap();
+        let a = Vec3::new(-2.0, 0.0, -2.0);
+        let b = Vec3::new(2.0, 0.0, -2.0);
+        let c = Vec3::new(0.0, 0.0, 2.0);
+
+        for triangle in [Collider::triangle(a, b, c), Collider::triangle(a, c, b)] {
+            // 胶囊底部离地 1 毫米时能平行转过；下降穿入应被拦住，与三角面法线方向无关。
+            assert!(!path_hits(&clear, &capsule, &triangle, Pose::IDENTITY));
+            assert!(!intersects_at(
+                &blocked,
+                &capsule,
+                &triangle,
+                Pose::IDENTITY,
+                0.0,
+            ));
+            assert!(intersects_at(
+                &blocked,
+                &capsule,
+                &triangle,
+                Pose::IDENTITY,
+                1.0,
+            ));
+            assert!(path_hits(&blocked, &capsule, &triangle, Pose::IDENTITY));
+        }
     }
 
     #[test]
@@ -1780,6 +2354,29 @@ mod rotation_tests {
             local_grip(),
             excluded,
         )
+    }
+
+    #[test]
+    fn stationary_pose_and_yaw_do_not_report_existing_contact_as_new_obstruction() {
+        let mut app = query_app();
+        let grip = local_grip();
+        spawn_obstacle(&mut app, grip.translation);
+        app.update();
+
+        let mut state = SystemState::<CarryRotationQuery>::new(app.world_mut());
+        let collision = state.get(app.world()).unwrap();
+        let collider = Collider::cuboid(0.04, 0.04, 0.04);
+        let pose = Transform::from_translation(grip.translation);
+        assert!(!collision.pose_path_blocked(&collider, pose, pose, &[]));
+        assert!(!collision.rotation_path_blocked(
+            &collider,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            Quat::IDENTITY,
+            grip,
+            &[],
+        ));
+        assert!(!collision.yaw_path_blocked(&collider, Vec3::ZERO, Quat::IDENTITY, 0.0, grip, &[]));
     }
 
     #[test]

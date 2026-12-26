@@ -95,6 +95,39 @@ fn request_pickup(app: &mut App, character: Entity) {
 }
 
 #[test]
+fn body_wake_snapshot_requires_registered_motion_components() {
+    use super::BodyWakeState;
+
+    let mut world = World::new();
+    let incomplete = world
+        .spawn((
+            Position(Vec3::Y),
+            Rotation(Quat::IDENTITY),
+            LinearVelocity(Vec3::ZERO),
+            AngularVelocity(Vec3::ZERO),
+        ))
+        .id();
+    assert!(world.try_query::<BodyWakeState>().is_none());
+
+    let complete = world
+        .spawn((
+            Position(Vec3::new(2.0, 3.0, 4.0)),
+            Rotation(Quat::IDENTITY),
+            LinearVelocity(Vec3::X),
+            AngularVelocity(Vec3::Y),
+            SleepTimer::default(),
+        ))
+        .id();
+    let mut snapshots = world.try_query::<BodyWakeState>().unwrap();
+    assert!(snapshots.get(&world, incomplete).is_err());
+    let body = snapshots.get(&world, complete).unwrap();
+    assert_eq!(body.entity, complete);
+    assert_eq!(body.position.0, Vec3::new(2.0, 3.0, 4.0));
+    assert_eq!(body.linear_velocity.0, Vec3::X);
+    assert_eq!(body.angular_velocity.0, Vec3::Y);
+}
+
+#[test]
 fn only_gravity_edits_mark_gravity_changed() {
     let mut app = test_app();
     step(&mut app, 1);

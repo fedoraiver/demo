@@ -38,8 +38,13 @@ pub(super) fn spawn_ui_pool(mut commands: Commands) {
         .insert((SamplerPool(UiPool), PoolSize(MAX_VOICES..=MAX_VOICES)));
 }
 
-pub(super) fn preload_sounds(server: Res<AssetServer>, mut bank: ResMut<SoundBank>) {
-    let manifest = match Manifest::parse(MANIFEST) {
+pub(super) fn preload_sounds(server: Res<AssetServer>, bank: ResMut<SoundBank>) {
+    preload_manifest(MANIFEST, &server, bank.into());
+}
+
+/// 校验完整清单后才请求资源，避免部分声音映射生效。
+pub(super) fn preload_manifest(text: &str, server: &AssetServer, mut bank: Mut<SoundBank>) {
+    let manifest = match Manifest::parse(text) {
         Ok(manifest) => manifest,
         Err(error) => {
             error!(target: "demo::audio", operation = "load_audio_manifest", %error, "Audio pipeline disabled");
