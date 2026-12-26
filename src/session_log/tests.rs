@@ -45,7 +45,7 @@ fn log_plugin_records_session_lifecycle() {
         .unwrap();
         failed_worker.writer.write_all(b"Worker panic\n").unwrap();
         assert!(failed_worker.writer.flush_output().is_err());
-        assert!(failed_worker.shutdown().is_err());
+        drop(failed_worker);
         guard.record_exit(&AppExit::Success).unwrap();
         guard.record_exit(&AppExit::error()).unwrap();
         return;
@@ -110,6 +110,13 @@ fn log_plugin_records_session_lifecycle() {
     assert!(!contents.contains('\u{1b}'));
     assert!(stderr.contains("Session started"));
     assert!(stderr.contains("Test event recorded"));
+    assert!(
+        stderr.lines().any(|line| {
+            line.contains("Failed to close log worker controlled-hook-panic")
+                && line.contains("Test writer panic")
+        }),
+        "{stderr}"
+    );
     assert!(!stderr.contains("Could not set global"));
 
     fs::remove_file(&paths[0]).unwrap();
@@ -248,6 +255,137 @@ fn failed_console_does_not_fallback_to_synchronous_stderr_or_block_panic_file_sy
     assert!(contents.contains("Session exited normally"));
     fs::remove_file(&paths[0]).unwrap();
     remove_test_directory(directory.join("logs"));
+    remove_test_directory(directory);
+}
+
+#[test]
+fn failed_file_sync_reports_before_previous_panic_hook_and_closes() {
+    const CHILD: &str = "DEMO_LOG_FAILED_FILE_SYNC_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        std::panic::set_hook(Box::new(|_| eprintln!("Previous panic hook ran")));
+        let mut app = App::new();
+        let (mut logging, mut guard) = SessionLogPlugin::prepare().unwrap();
+        // 仅替换文件写入端，保留实际日志层、控制台和 panic hook。
+        guard.file_worker.shutdown().unwrap();
+        guard.file_worker = LogWorker::spawn(
+            Box::new(FaultSink { fault: Fault::Sync }),
+            "controlled-failed-file-sync".to_owned(),
+            "demo-log-test-failed-file-sync",
+        )
+        .unwrap();
+        guard.file.output = guard.file_worker.writer.clone();
+        logging.file = guard.file.clone();
+        app.add_plugins(logging);
+
+        assert!(std::panic::catch_unwind(|| panic!("Panic after file sync failure")).is_err());
+        drop(app);
+        let error = guard.record_exit(&AppExit::error()).unwrap_err();
+        assert!(error.to_string().contains("Test sync failure"), "{error}");
+        let file_output = guard.file.output.clone();
+        drop(guard);
+        let error = file_output.flush_output().unwrap_err();
+        assert!(
+            error.to_string().contains("Log output is closed"),
+            "{error}"
+        );
+        return;
+    }
+
+    // 在子进程安装进程级 hook，并核对错误提示与原 hook 的实际输出顺序。
+    let directory = test_directory();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "session_log::tests::failed_file_sync_reports_before_previous_panic_hook_and_closes",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env_remove("RUST_LOG")
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("running 1 test"), "{stdout}");
+    let sync_error = stderr.find("Failed to sync log ").expect(&stderr);
+    let previous_hook = stderr.find("Previous panic hook ran").expect(&stderr);
+    assert!(sync_error < previous_hook, "{stderr}");
+    assert!(
+        stderr[sync_error..previous_hook].contains("Test sync failure"),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("Previous panic hook ran").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("Session panicked"), "{stderr}");
+    assert!(stderr.contains("Session exited with an error"), "{stderr}");
+    assert!(
+        stderr.lines().any(|line| {
+            line.contains("Failed to close log ") && line.contains("Test sync failure")
+        }),
+        "{stderr}"
+    );
+
+    let logs = directory.join("logs");
+    let paths: Vec<_> = fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(paths.len(), 1);
+    fs::remove_file(&paths[0]).unwrap();
+    remove_test_directory(logs);
+    remove_test_directory(directory);
+}
+
+#[test]
+fn blocked_log_directory_reports_the_path_and_allows_retry() {
+    let directory = test_directory();
+    let log_directory = directory.join("logs");
+    let existing_file = b"Existing file at the session log directory path";
+    fs::write(&log_directory, existing_file).unwrap();
+
+    let error = create_session_file(&log_directory)
+        .err()
+        .expect("the log directory path is occupied by a file")
+        .to_string();
+    assert!(error.contains("Failed to create log directory"));
+    assert!(error.contains(log_directory.to_string_lossy().as_ref()));
+    assert_eq!(fs::read(&log_directory).unwrap(), existing_file);
+
+    fs::remove_file(&log_directory).unwrap();
+    let guard = create_session_file(&log_directory).unwrap();
+    let path = guard.file.path.as_ref().clone();
+    assert!(path.is_file());
+    drop(guard);
+
+    fs::remove_file(path).unwrap();
+    remove_test_directory(log_directory);
+    remove_test_directory(directory);
+}
+
+#[test]
+fn creating_a_session_log_preserves_a_file_at_the_same_path() {
+    let directory = test_directory();
+    let path = directory.join("existing-session.log");
+    let previous = b"Earlier session\n";
+    fs::write(&path, previous).unwrap();
+
+    let error = lifecycle::open_new_log(&path).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(
+        error.to_string().contains("Failed to create session log"),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains(path.to_string_lossy().as_ref()),
+        "{error}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), previous);
+
+    fs::remove_file(path).unwrap();
     remove_test_directory(directory);
 }
 
@@ -576,6 +714,8 @@ mod output_tests {
             (Fault::Flush, "Test flush failure"),
             (Fault::Sync, "Test sync failure"),
             (Fault::Panic, "Test writer panic"),
+            (Fault::OwnedPanic, "Test formatted writer panic"),
+            (Fault::UnprintableError, "Test error formatting panic"),
         ] {
             let mut worker = LogWorker::spawn(
                 Box::new(FaultSink { fault }),
@@ -597,6 +737,52 @@ mod output_tests {
             );
             assert!(worker.thread.is_none());
         }
+    }
+
+    #[test]
+    fn worker_rejects_sync_from_its_own_sink_without_disabling_output() {
+        struct ReentrantSink {
+            writer: mpsc::Receiver<QueuedWriter>,
+            result: mpsc::Sender<io::Result<()>>,
+        }
+
+        impl Write for ReentrantSink {
+            fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+                let writer = self.writer.recv().unwrap();
+                self.result.send(writer.sync_output()).unwrap();
+                Ok(buffer.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl LogSink for ReentrantSink {}
+
+        let (writer_tx, writer) = mpsc::channel();
+        let (result, result_rx) = mpsc::channel();
+        let mut worker = LogWorker::spawn(
+            Box::new(ReentrantSink { writer, result }),
+            "reentrant-sink".into(),
+            "demo-log-test-reentrant",
+        )
+        .unwrap();
+        writer_tx
+            .send(worker.writer.clone())
+            .unwrap_or_else(|_| panic!("Sink disconnected"));
+        worker.writer.write_all(b"One queued record\n").unwrap();
+        let outcome = result_rx.recv_timeout(Duration::from_secs(5));
+        if outcome.is_err() {
+            // 若自等待保护回归，避免测试析构继续等待已死锁的工作线程。
+            drop(worker.thread.take());
+        }
+        assert_eq!(
+            outcome.unwrap().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        worker.writer.sync_output().unwrap();
+        worker.shutdown().unwrap();
     }
 
     struct SyncSink {
@@ -625,6 +811,170 @@ mod output_tests {
             *self.synced_contents.lock().unwrap() = self.contents.lock().unwrap().clone();
             Ok(())
         }
+    }
+
+    #[test]
+    fn disconnected_receiver_reports_broken_pipe_for_writes_and_barriers() {
+        let contents = Arc::new(Mutex::new(Vec::new()));
+        let mut worker = LogWorker::spawn(
+            Box::new(SyncSink {
+                contents: contents.clone(),
+                synced_contents: Arc::default(),
+            }),
+            "disconnected-sink".to_owned(),
+            "demo-log-test-disconnected",
+        )
+        .unwrap();
+        worker.writer.write_all(b"Previous log record\n").unwrap();
+        worker.writer.flush_output().unwrap();
+        worker.writer.disconnect_receiver_for_test();
+
+        let write = worker.writer.write_all(b"Disconnected record\n");
+        let flush = worker.writer.flush_output();
+        let shutdown = worker.shutdown();
+        for result in [write, flush, shutdown] {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(
+                error.to_string(),
+                "Log worker disconnected: disconnected-sink"
+            );
+        }
+        assert_eq!(*contents.lock().unwrap(), b"Previous log record\n");
+    }
+
+    #[test]
+    fn poisoned_queue_still_accepts_and_drains_records_in_order() {
+        let contents = Arc::new(Mutex::new(Vec::new()));
+        let mut worker = LogWorker::spawn(
+            Box::new(SyncSink {
+                contents: contents.clone(),
+                synced_contents: Arc::default(),
+            }),
+            "poisoned-queue-sink".to_owned(),
+            "demo-log-test-poisoned-queue",
+        )
+        .unwrap();
+        worker.writer.write_all(b"Before queue fault\n").unwrap();
+        let fault = std::panic::catch_unwind(|| {
+            let _queue = worker.writer.queue.lock().unwrap();
+            panic!("Test queue lock fault");
+        });
+        assert!(fault.is_err());
+        assert!(worker.writer.queue.is_poisoned());
+
+        let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            worker.writer.write_all(b"After queue fault\n")?;
+            worker.writer.flush_output()
+        }));
+        // 若恢复逻辑回归并触发 panic，清除测试注入的中毒状态以便工作线程退出。
+        worker.writer.queue.clear_poison();
+        worker.shutdown().unwrap();
+        report.unwrap().unwrap();
+        assert_eq!(
+            *contents.lock().unwrap(),
+            b"Before queue fault\nAfter queue fault\n"
+        );
+    }
+
+    #[test]
+    fn shutdown_reports_a_sink_destructor_panic_after_draining_records() {
+        struct PanickingDropSink {
+            contents: Arc<Mutex<Vec<u8>>>,
+        }
+
+        impl Write for PanickingDropSink {
+            fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+                self.contents.lock().unwrap().extend_from_slice(buffer);
+                Ok(buffer.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl LogSink for PanickingDropSink {}
+
+        impl Drop for PanickingDropSink {
+            fn drop(&mut self) {
+                panic!("Test sink destructor panic");
+            }
+        }
+
+        let contents = Arc::new(Mutex::new(Vec::new()));
+        let mut worker = LogWorker::spawn(
+            Box::new(PanickingDropSink {
+                contents: contents.clone(),
+            }),
+            "panicking-close-sink".to_owned(),
+            "demo-log-test-panicking-close",
+        )
+        .unwrap();
+        worker
+            .writer
+            .write_all(b"Record before sink destruction\n")
+            .unwrap();
+
+        let error = worker.shutdown().unwrap_err();
+        assert_eq!(error.to_string(), "Failed to join log worker");
+        assert_eq!(
+            *contents.lock().unwrap(),
+            b"Record before sink destruction\n"
+        );
+        assert_eq!(
+            worker
+                .writer
+                .write_all(b"Late record\n")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn failed_file_flush_reports_error_and_still_drains_console_on_exit() {
+        let directory = test_directory();
+        let mut guard = create_session_file(&directory).unwrap();
+        let path = guard.file.path.as_ref().clone();
+        guard.file_worker.shutdown().unwrap();
+        guard.console_worker.shutdown().unwrap();
+
+        guard.file_worker = LogWorker::spawn(
+            Box::new(FaultSink {
+                fault: Fault::Flush,
+            }),
+            "failed-session-file".into(),
+            "demo-log-test-failed-file",
+        )
+        .unwrap();
+        guard.file.output = guard.file_worker.writer.clone();
+        let console = Arc::new(Mutex::new(Vec::new()));
+        guard.console_worker = LogWorker::spawn(
+            Box::new(SyncSink {
+                contents: console.clone(),
+                synced_contents: Arc::default(),
+            }),
+            "healthy-session-console".into(),
+            "demo-log-test-healthy-console",
+        )
+        .unwrap();
+        guard.console.output = guard.console_worker.writer.clone();
+        guard
+            .console
+            .output
+            .write_all(b"Accepted console record\n")
+            .unwrap();
+
+        let failure = guard.record_exit(&bevy::app::AppExit::Success).unwrap_err();
+        assert!(
+            failure.to_string().contains("Test flush failure"),
+            "{failure}"
+        );
+        assert_eq!(*console.lock().unwrap(), b"Accepted console record\n");
+        drop(guard);
+        fs::remove_file(path).unwrap();
+        remove_test_directory(directory);
     }
 
     #[test]
@@ -678,17 +1028,34 @@ mod test_support {
         Flush,
         Sync,
         Panic,
+        OwnedPanic,
+        UnprintableError,
     }
 
     pub(super) struct FaultSink {
         pub(super) fault: Fault,
     }
 
+    #[derive(Debug)]
+    struct UnprintableError;
+
+    impl std::fmt::Display for UnprintableError {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            panic!("Test error formatting panic");
+        }
+    }
+
+    impl std::error::Error for UnprintableError {}
+
     impl Write for FaultSink {
         fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
             match self.fault {
                 Fault::Write => Err(io::Error::new(io::ErrorKind::StorageFull, "Test disk full")),
                 Fault::Panic => panic!("Test writer panic"),
+                Fault::OwnedPanic => {
+                    std::panic::panic_any(String::from("Test formatted writer panic"))
+                }
+                Fault::UnprintableError => Err(io::Error::other(UnprintableError)),
                 _ => Ok(buffer.len()),
             }
         }

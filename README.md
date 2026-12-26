@@ -4,13 +4,13 @@
 
 ## 运行
 
-安装 Rust 工具链并[配置 Cargo 别名](docs/development.md#开发构建)后，在仓库根目录运行默认应用 `demo`。
+安装 Rust 工具链后，在仓库根目录运行默认应用 `demo`。
 
 ```powershell
-cargo bevy-run --locked
+cargo run --locked --features bevy/dynamic_linking
 ```
 
-只构建游戏时使用 `cargo bevy-build --locked`。需要世界检查器时运行 `cargo bevy-run --locked -p demo-inspector`。[检查器操作](docs/player-guide.md#世界检查器)
+只构建游戏时使用 `cargo build --locked --features bevy/dynamic_linking`。需要世界检查器时运行 `cargo run --locked -p demo-inspector --features bevy/dynamic_linking`。[检查器操作](docs/player-guide.md#世界检查器)
 
 运行资源随仓库保存在 [assets/](assets/)，请保留完整目录及路径结构。依赖版本以 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 为准。
 

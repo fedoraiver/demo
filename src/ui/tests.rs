@@ -44,7 +44,7 @@ mod test_support {
         menu_app_with(|_| {})
     }
 
-    pub(super) fn menu_app_with(configure: impl FnOnce(&mut App)) -> App {
+    pub(super) fn menu_dependencies() -> App {
         // 使用真实输入、状态调度与 BSN 页面，只生成 ECS 数据，不安装 UI 渲染或窗口后端。
         let mut app = App::new();
         app.add_plugins((
@@ -57,14 +57,19 @@ mod test_support {
             GameFlowPlugin,
         ))
         .init_asset::<Font>()
+        // 直接提供运行设置，菜单回归不加载或写入用户配置文件。
+        .init_resource::<GameSettings>();
+        app
+    }
+
+    pub(super) fn menu_app_with(configure: impl FnOnce(&mut App)) -> App {
+        let mut app = menu_dependencies();
         // 现成空句柄避免测试加载本地字体或等待异步资产任务。
-        .insert_resource(theme::UiTheme {
+        app.insert_resource(theme::UiTheme {
             heading: Handle::default(),
             body: Handle::default(),
             scale: 1.0,
         })
-        // 直接提供运行设置，菜单回归不加载或写入用户配置文件。
-        .init_resource::<GameSettings>()
         .init_resource::<SettingsDraft>()
         .init_resource::<MenuInputSource>()
         .add_message::<UiRequest>()
@@ -94,6 +99,37 @@ mod test_support {
             .drain()
             .map(|request| request.cue)
             .collect()
+    }
+
+    pub(super) fn capture_logs(run: impl FnOnce()) -> String {
+        use bevy::log::{
+            tracing,
+            tracing_subscriber::{self, fmt::MakeWriter},
+        };
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct LogOutput {
+            bytes: Arc<Mutex<Vec<u8>>>,
+        }
+
+        impl<'a> MakeWriter<'a> for LogOutput {
+            type Writer = <Mutex<Vec<u8>> as MakeWriter<'a>>::Writer;
+
+            fn make_writer(&'a self) -> Self::Writer {
+                self.bytes.as_ref().make_writer()
+            }
+        }
+
+        let output = LogOutput::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(output.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, run);
+        let bytes = output.bytes.lock().unwrap();
+        String::from_utf8(bytes.clone()).unwrap()
     }
 
     /// 使用真实字体测量与字形布局；虚拟相机只提供尺寸，不安装窗口或渲染器。
@@ -318,37 +354,77 @@ mod test_support {
 }
 
 mod backdrop_tests {
+    use super::test_support::{capture_logs, menu_dependencies};
     use crate::game_flow::AppState;
     use crate::ui::backdrop::*;
-    use bevy::{asset::AssetPlugin, scene::ScenePlugin, state::app::StatesPlugin};
+    use bevy::{asset::LoadState, ecs::schedule::SingleThreadedExecutor, text::FontLoader};
     #[cfg(feature = "inspector")]
     use bevy_inspector_egui::bevy_egui::PrimaryEguiContext;
 
     use super::*;
 
-    /// 用真实 BSN 相机声明验证状态清理，最小 App 不安装窗口后端或渲染器。
+    /// 用真实 UI 插件验证字体载入、默认相机与返回主菜单时的复用。
     #[test]
-    fn leaving_main_menu_removes_backdrop_camera_and_preserves_other_camera() {
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            AssetPlugin::default(),
-            ScenePlugin,
-            StatesPlugin,
-        ))
-        .init_state::<AppState>();
-        crate::ui::backdrop::register(&mut app);
+    fn menu_plugin_loads_shared_fonts_and_recreates_only_the_menu_camera() {
+        use std::{
+            path::Path,
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let mut app = menu_dependencies();
+        app.init_asset_loader::<FontLoader>()
+            .add_plugins(GameUiPlugin)
+            .edit_schedule(OnEnter(AppState::MainMenu), |schedule| {
+                schedule.set_executor(SingleThreadedExecutor::new());
+            });
         let other_camera = app.world_mut().spawn(Camera3d::default()).id();
-        app.update();
+        app.finish();
+        app.cleanup();
+        let logs = capture_logs(|| app.update());
         let root = app
             .world_mut()
             .query_filtered::<Entity, With<MenuBackdrop>>()
             .single(app.world())
             .unwrap();
         let menu_camera = app.world().get::<Children>(root).unwrap()[0];
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("demo::ui::backdrop")
+                    && line.contains("Menu backdrop spawned")
+                    && line.contains("reason=\"state_enter\"")
+                    && line.contains(&format!("{root:?}"))
+            }),
+            "{logs}"
+        );
         assert!(app.world().get::<IsDefaultUiCamera>(menu_camera).is_some());
         #[cfg(feature = "inspector")]
         assert!(app.world().get::<PrimaryEguiContext>(menu_camera).is_none());
+
+        let theme = app.world().resource::<UiTheme>();
+        let fonts = [theme.heading.id(), theme.body.id()];
+        let assets = app.world().resource::<AssetServer>();
+        for (id, path) in fonts
+            .into_iter()
+            .zip(["ui/fonts/heading.ttf", "ui/fonts/body.ttf"])
+        {
+            assert_eq!(assets.get_path(id).unwrap().path(), Path::new(path));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let assets = app.world().resource::<AssetServer>();
+            if fonts.iter().all(|id| assets.is_loaded(*id)) {
+                break;
+            }
+            for id in fonts {
+                if let Some(LoadState::Failed(error)) = assets.get_load_state(id) {
+                    panic!("Menu font {id:?} failed to load: {error}");
+                }
+            }
+            assert!(Instant::now() < deadline, "Menu fonts did not load");
+            thread::sleep(Duration::from_millis(1));
+            app.update();
+        }
 
         app.world_mut()
             .resource_mut::<NextState<AppState>>()
@@ -358,6 +434,25 @@ mod backdrop_tests {
         assert!(app.world().get_entity(root).is_err());
         assert!(app.world().get_entity(menu_camera).is_err());
         assert!(app.world().get::<Camera3d>(other_camera).is_some());
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::MainMenu);
+        app.update();
+        let world = app.world_mut();
+        let new_menu_camera = world
+            .query_filtered::<Entity, (With<Camera3d>, With<IsDefaultUiCamera>)>()
+            .single(world)
+            .unwrap();
+        assert_ne!(new_menu_camera, menu_camera);
+        assert!(world.get::<Camera3d>(other_camera).is_some());
+        let theme = world.resource::<UiTheme>();
+        assert_eq!([theme.heading.id(), theme.body.id()], fonts);
+        assert!(
+            fonts
+                .iter()
+                .all(|id| world.resource::<Assets<Font>>().contains(*id))
+        );
     }
 }
 
@@ -750,6 +845,20 @@ mod page_layout_tests {
             .collect();
         app.add_systems(Update, scroll_focused_button);
         app.world_mut().resource_mut::<MenuFocus>().index = index;
+        let height = app.world().get::<ComputedNode>(area).unwrap().size.y;
+        // 尚未取得视口高度时保留待滚入的焦点，下一帧恢复布局后再处理。
+        app.world_mut()
+            .get_mut::<ComputedNode>(area)
+            .unwrap()
+            .size
+            .y = 0.0;
+        app.update();
+        assert_eq!(app.world().get::<ScrollPosition>(area).unwrap().y, 0.0);
+        app.world_mut()
+            .get_mut::<ComputedNode>(area)
+            .unwrap()
+            .size
+            .y = height;
         app.update();
         let offset = app.world().get::<ScrollPosition>(area).unwrap().y;
         assert!(
@@ -777,6 +886,33 @@ mod page_layout_tests {
                 "Fixed menu and action focus must leave panel offset unchanged"
             );
         }
+
+        // 从长面板底部导航回设置项，须能把视口上方的焦点向上滚入。
+        app.world_mut().spawn((
+            Node {
+                height: px(480),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ChildOf(area),
+        ));
+        app.update();
+        wheel_over(&mut app, area, MouseScrollUnit::Pixel, -10_000.0);
+        app.update();
+        let bottom_offset = app.world().get::<ScrollPosition>(area).unwrap().y;
+        let above_panel = node_rect(
+            app.world().get::<ComputedNode>(button).unwrap(),
+            app.world().get::<UiGlobalTransform>(button).unwrap(),
+        );
+        assert!(above_panel.max.y < viewport.min.y);
+        app.world_mut().resource_mut::<MenuFocus>().index = index;
+        app.update();
+        assert!(app.world().get::<ScrollPosition>(area).unwrap().y < bottom_offset);
+        let restored = node_rect(
+            app.world().get::<ComputedNode>(button).unwrap(),
+            app.world().get::<UiGlobalTransform>(button).unwrap(),
+        );
+        assert!(restored.min.y >= viewport.min.y - 1.0 && restored.max.y <= viewport.max.y + 1.0);
     }
 
     #[test]
@@ -1070,6 +1206,8 @@ mod page_refresh_tests {
         );
         for (code, key) in [
             (KeyCode::ArrowLeft, Key::ArrowLeft),
+            (KeyCode::ArrowRight, Key::ArrowRight),
+            (KeyCode::ArrowUp, Key::ArrowUp),
             (KeyCode::ArrowDown, Key::ArrowDown),
         ] {
             sensitivity_key(&mut app, code, key, None);
@@ -1100,6 +1238,113 @@ mod page_refresh_tests {
         assert_eq!(
             app.world().resource::<SettingsDraft>(),
             &SettingsDraft::default()
+        );
+    }
+
+    #[test]
+    fn invalid_sensitivity_stays_editable_after_enter_and_blur() {
+        use bevy::{
+            input::keyboard::Key,
+            input_focus::InputFocus,
+            text::{EditableText, TextEdit},
+        };
+
+        let mut app = live_settings_app();
+        request_action(&mut app, UiAction::SelectTab(SettingsTab::Controls));
+        request_action(&mut app, UiAction::EditSensitivity);
+        let input = sensitivity_input(&mut app);
+        let status = |app: &App| app.world().resource::<MenuState>().status.clone();
+        let input_error = super::super::sensitivity::INPUT_ERROR;
+
+        replace_sensitivity(&mut app, "10.01");
+        sensitivity_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        assert_eq!(status(&app).as_deref(), Some(input_error));
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+        request_action(&mut app, UiAction::EditSensitivity);
+        assert_eq!(status(&app).as_deref(), Some(input_error));
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+
+        replace_sensitivity(&mut app, "0");
+        assert_eq!(status(&app), None);
+        app.world_mut().resource_mut::<InputFocus>().clear();
+        app.update();
+        assert_eq!(status(&app).as_deref(), Some(input_error));
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+        assert_eq!(
+            app.world()
+                .get::<EditableText>(input)
+                .unwrap()
+                .value()
+                .to_string(),
+            "0"
+        );
+
+        // 另一原生编辑器完成编辑不会清除灵敏度提示，也不会写入草稿。
+        let mut unrelated = EditableText::new("");
+        unrelated.queue_edit(TextEdit::Insert("42".into()));
+        let unrelated = app.world_mut().spawn((unrelated, Node::default())).id();
+        let uninitialized = World::new();
+        assert!(
+            uninitialized
+                .try_query::<super::super::sensitivity::SensitivityEditor>()
+                .is_none()
+        );
+        assert!(
+            uninitialized
+                .try_query::<super::super::sensitivity::SensitivityEditorReadOnly>()
+                .is_none()
+        );
+        let mut editors = app
+            .world()
+            .try_query::<super::super::sensitivity::SensitivityEditorReadOnly>()
+            .unwrap();
+        assert_eq!(editors.single(app.world()).unwrap().entity, input);
+        assert!(editors.get(app.world(), unrelated).is_err());
+        app.world_mut().run_schedule(PostUpdate);
+        assert_eq!(
+            app.world()
+                .get::<EditableText>(unrelated)
+                .unwrap()
+                .value()
+                .to_string(),
+            "42"
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SettingsDraft>()
+                .mouse_sensitivity_text,
+            "0"
+        );
+        assert_eq!(status(&app).as_deref(), Some(input_error));
+
+        request_action(&mut app, UiAction::EditSensitivity);
+        // 文字编辑在菜单的提前提交机会之后入队时，原生 TextEditChange 仍须同步草稿。
+        let mut editor = app.world_mut().get_mut::<EditableText>(input).unwrap();
+        editor.queue_edit(TextEdit::SelectAll);
+        editor.queue_edit(TextEdit::Insert("1.234".into()));
+        app.world_mut().run_schedule(PostUpdate);
+        assert_eq!(status(&app), None);
+        assert_eq!(
+            app.world()
+                .resource::<SettingsDraft>()
+                .mouse_sensitivity_text,
+            "1.234"
+        );
+        sensitivity_key(&mut app, KeyCode::Enter, Key::Enter, None);
+        assert_eq!(status(&app), None);
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+        assert_eq!(
+            app.world()
+                .resource::<SettingsDraft>()
+                .mouse_sensitivity_text,
+            "1.23"
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::settings::GameSettings>()
+                .camera
+                .mouse_sensitivity,
+            crate::settings::DEFAULT_MOUSE_SENSITIVITY
         );
     }
 
@@ -1992,6 +2237,61 @@ mod page_structure_tests {
     }
 
     #[test]
+    fn setting_labels_preserve_draft_values_and_units() {
+        let mut draft = SettingsDraft::default();
+        draft.mouse_sensitivity_text = "1e".into();
+        draft.audio.master_volume = 0;
+        draft.audio.ui_volume = 42;
+        for (key, expected) in [
+            (SettingKey::FrameRate, "60 FPS"),
+            (SettingKey::MouseSensitivity, "1e"),
+            (SettingKey::InvertY, "Off"),
+            (SettingKey::MasterVolume, "0%"),
+            (SettingKey::UiVolume, "42%"),
+        ] {
+            assert_eq!(super::super::style::setting_value(&draft, key), expected);
+        }
+    }
+
+    #[test]
+    fn volume_updates_skip_readouts_with_a_non_volume_setting_key() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin))
+            .init_asset::<Font>()
+            .init_resource::<SettingsDraft>();
+        super::super::volume::register(&mut app);
+        app.finish();
+        app.cleanup();
+
+        let theme = test_theme();
+        // 数值显示由行装配绑定。遇到不适用的键时，草稿同步应跳过该行。
+        for (title, key, value, index) in [
+            ("Master Volume", SettingKey::MasterVolume, 100, 0),
+            ("Unsupported setting", SettingKey::FrameRate, 37, 3),
+        ] {
+            app.world_mut()
+                .spawn_scene(super::super::volume::volume_row(
+                    &theme, title, value, key, index, "",
+                ))
+                .unwrap();
+        }
+        app.update();
+        app.world_mut()
+            .resource_mut::<SettingsDraft>()
+            .set_volume(SettingKey::MasterVolume, 0);
+        app.update();
+
+        let world = app.world_mut();
+        let labels: std::collections::BTreeSet<_> = world
+            .query::<(&Name, &Text)>()
+            .iter(world)
+            .filter(|(name, _)| name.as_str() == "Volume value label")
+            .map(|(_, text)| text.0.as_str())
+            .collect();
+        assert_eq!(labels, ["37%", "Muted"].into_iter().collect());
+    }
+
+    #[test]
     fn bsn_pages_expose_supported_actions_with_stable_navigation() {
         let theme = test_theme();
         assert_eq!(
@@ -2236,6 +2536,63 @@ mod pointer_tests {
     use crate::audio::SoundCue;
     use crate::ui::pointer::*;
     use bevy::{picking::hover::Hovered, ui::Pressed};
+    #[test]
+    fn mouse_focus_loss_clears_its_press_without_clearing_touch() {
+        use super::super::pointer::PrimaryPress;
+        use bevy::{
+            camera::NormalizedRenderTarget,
+            picking::pointer::{Location, PointerAction, PointerId, PointerInput},
+            ui::Pressed,
+        };
+
+        let mut app = super::test_support::menu_app();
+        let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
+        let buttons: Vec<_> = world
+            .query_filtered::<Entity, With<MenuButton>>()
+            .iter(world)
+            .take(2)
+            .collect();
+        let [mouse, touch] = buttons[..] else {
+            panic!("Expected at least two menu buttons")
+        };
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::ONE));
+        for (entity, pointer) in [(mouse, PointerId::Mouse), (touch, PointerId::Touch(1))] {
+            world
+                .entity_mut(entity)
+                .insert((Pressed, PrimaryPress { pointer }));
+        }
+        world.write_message(PointerInput::new(
+            PointerId::Touch(2),
+            Location {
+                target: NormalizedRenderTarget::None {
+                    width: 960,
+                    height: 540,
+                },
+                position: Vec2::ONE,
+            },
+            PointerAction::Cancel,
+        ));
+        app.update();
+        for entity in [mouse, touch] {
+            assert!(app.world().entity(entity).contains::<PrimaryPress>());
+        }
+
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        let world = app.world();
+        assert!(!world.entity(mouse).contains::<Pressed>());
+        assert!(!world.entity(mouse).contains::<PrimaryPress>());
+        assert!(world.entity(touch).contains::<Pressed>());
+        assert!(world.entity(touch).contains::<PrimaryPress>());
+    }
+
     #[test]
     fn pointer_sound_requires_entering_an_existing_button() {
         // 只运行真实指针系统与 ECS 交互状态，不创建窗口后端或音频设备。
@@ -2746,15 +3103,158 @@ mod pointer_tests {
 }
 
 mod requests_tests {
-    use super::test_support::{drain_sounds, menu_app as test_app, pointer_press, request};
+    use super::test_support::{
+        capture_logs, drain_sounds, menu_app as test_app, pointer_press, request,
+    };
     use super::*;
     use crate::audio::AudioPreview;
     use crate::game_flow::AppState;
     use crate::ui::navigation::MenuContext;
     use crate::{audio::SoundCue, settings::GameSettings};
+    use bevy::ecs::schedule::SingleThreadedExecutor;
     use bevy::ui::Pressed;
     use bevy::window::PrimaryWindow;
     use bevy_enhanced_input::prelude::{Actions, Bindings};
+
+    #[test]
+    fn quit_uses_the_main_menu_button_and_ignores_an_out_of_page_request() {
+        let mut app = test_app();
+        request(&mut app, UiAction::StartGame);
+        drain_sounds(&mut app);
+        request(&mut app, UiAction::Quit);
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Hidden);
+        assert_eq!(app.should_exit(), None);
+        assert!(drain_sounds(&mut app).is_empty());
+
+        request(&mut app, UiAction::Back);
+        request(&mut app, UiAction::ReturnToMenu);
+        drain_sounds(&mut app);
+        let index = app
+            .world_mut()
+            .query::<&MenuButton>()
+            .iter(app.world())
+            .find(|button| button.action == UiAction::Quit)
+            .unwrap()
+            .index;
+        app.world_mut().resource_mut::<MenuFocus>().index = index;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+        assert_eq!(drain_sounds(&mut app), [SoundCue::MenuConfirm]);
+    }
+
+    #[test]
+    fn keyboard_navigation_ignores_hidden_menu_and_keeps_single_help_focus() {
+        let mut app = test_app();
+        let key = |app: &mut App, key: KeyCode| {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(key);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(key);
+            app.update();
+        };
+
+        request(&mut app, UiAction::StartGame);
+        drain_sounds(&mut app);
+        app.insert_resource(MenuInputSource::Pointer);
+        let old_focus = app.world().resource::<MenuFocus>().index;
+        for code in [
+            KeyCode::ArrowUp,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::Enter,
+        ] {
+            key(&mut app, code);
+            assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Hidden);
+            assert_eq!(app.world().resource::<MenuFocus>().index, old_focus);
+            assert_eq!(
+                *app.world().resource::<MenuInputSource>(),
+                MenuInputSource::Pointer
+            );
+            assert!(drain_sounds(&mut app).is_empty());
+        }
+
+        request(&mut app, UiAction::Back);
+        request(&mut app, UiAction::OpenHelp);
+        drain_sounds(&mut app);
+        for code in [
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+        ] {
+            key(&mut app, code);
+            assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Help);
+            assert_eq!(app.world().resource::<MenuFocus>().index, 0);
+            assert!(drain_sounds(&mut app).is_empty());
+        }
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Pause);
+        assert_eq!(drain_sounds(&mut app), [SoundCue::MenuCancel]);
+
+        // 页面树下一帧会重建，空档内的导航不能凭旧焦点发出悬停声。
+        let world = app.world_mut();
+        let root = world
+            .query_filtered::<Entity, With<MenuRoot>>()
+            .single(world)
+            .unwrap();
+        world.despawn(root);
+        key(&mut app, KeyCode::ArrowDown);
+        assert!(app.world().get_entity(root).is_err());
+        assert_eq!(app.world().resource::<MenuFocus>().index, 0);
+        assert!(drain_sounds(&mut app).is_empty());
+
+        request(&mut app, UiAction::OpenSettings);
+        drain_sounds(&mut app);
+        key(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(app.world().resource::<SettingsDraft>().max_fps, 60);
+        assert_eq!(app.world().resource::<MenuFocus>().index, 0);
+        assert!(drain_sounds(&mut app).is_empty());
+
+        let world = app.world_mut();
+        let controller = world
+            .query_filtered::<Entity, With<MenuContext>>()
+            .single(world)
+            .unwrap();
+        world.despawn(controller);
+        request(&mut app, UiAction::SelectTab(SettingsTab::Audio));
+        assert_eq!(app.world().resource::<MenuState>().tab, SettingsTab::Audio);
+        assert!(drain_sounds(&mut app).is_empty());
+    }
+
+    #[test]
+    fn escape_requires_a_new_press_to_resume_after_pausing() {
+        let mut app = test_app();
+        request(&mut app, UiAction::StartGame);
+        drain_sounds(&mut app);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Pause);
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert_eq!(drain_sounds(&mut app), [SoundCue::MenuConfirm]);
+        app.update();
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Pause);
+        assert!(drain_sounds(&mut app).is_empty());
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::Escape);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert_eq!(app.world().resource::<MenuState>().page, MenuPage::Hidden);
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+        assert_eq!(drain_sounds(&mut app), [SoundCue::MenuCancel]);
+    }
 
     #[test]
     fn sensitivity_step_at_saved_limit_keeps_draft_and_skips_confirmation() {
@@ -2794,6 +3294,9 @@ mod requests_tests {
     #[test]
     fn volume_drag_coalesces_final_value_and_confirms_only_changed_release() {
         let mut app = test_app();
+        app.edit_schedule(PreUpdate, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
         request(&mut app, UiAction::OpenSettings);
         request(&mut app, UiAction::SelectTab(SettingsTab::Audio));
         drain_sounds(&mut app);
@@ -2814,7 +3317,20 @@ mod requests_tests {
         app.world_mut().write_message(UiRequest {
             action: UiAction::SetVolume(SettingKey::MasterVolume, 42),
         });
-        request(&mut app, UiAction::FinishVolumeEdit);
+        let logs = capture_logs(|| request(&mut app, UiAction::FinishVolumeEdit));
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("reason=\"volume_drag_finished\"")
+                    && line.contains("volume_before=100")
+                    && line.contains("volume_after=42")
+            }),
+            "{logs}"
+        );
+        assert_eq!(
+            logs.matches("reason=\"handled_ui_request\"").count(),
+            1,
+            "{logs}"
+        );
         assert_eq!(
             app.world().resource_ref::<SettingsDraft>().last_changed(),
             sampled_tick
@@ -2880,11 +3396,30 @@ mod requests_tests {
         assert_eq!(drain_sounds(&mut app), [SoundCue::MenuConfirm]);
         request(&mut app, UiAction::FinishSensitivitySlider);
         assert!(drain_sounds(&mut app).is_empty());
+
+        for action in [
+            UiAction::SetSensitivity(200),
+            UiAction::SetSensitivity(200),
+            UiAction::SetSensitivity(123),
+            UiAction::FinishSensitivitySlider,
+        ] {
+            request(&mut app, action);
+        }
+        assert_eq!(
+            app.world()
+                .resource::<SettingsDraft>()
+                .mouse_sensitivity_text,
+            "1.23"
+        );
+        assert!(drain_sounds(&mut app).is_empty());
     }
 
     #[test]
     fn enhanced_input_adjusts_focused_volume_without_rebuilding_or_repeating() {
         let mut app = test_app();
+        app.edit_schedule(PreUpdate, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
         request(&mut app, UiAction::OpenSettings);
         request(&mut app, UiAction::SelectTab(SettingsTab::Audio));
         drain_sounds(&mut app);
@@ -2901,7 +3436,15 @@ mod requests_tests {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ArrowLeft);
-        app.update();
+        let logs = capture_logs(|| app.update());
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("reason=\"volume_step\"")
+                    && line.contains("volume_before=100")
+                    && line.contains("volume_after=95")
+            }),
+            "{logs}"
+        );
         assert_eq!(
             app.world().resource::<SettingsDraft>().audio.master_volume,
             95
@@ -3351,6 +3894,7 @@ mod scroll_tests {
     use super::*;
     use crate::ui::scroll::*;
     use bevy::ecs::relationship::{Relationship, RelationshipTarget};
+    use bevy::ecs::schedule::SingleThreadedExecutor;
     use bevy::{
         camera::NormalizedRenderTarget,
         input::{mouse::MouseScrollUnit, touch::TouchPhase},
@@ -3513,6 +4057,30 @@ mod scroll_tests {
         assert!(world.get_entity(target).is_ok());
         assert!(world.get::<ScrolledBy>(target).is_none());
         assert!(world.get_entity(thumb).is_err());
+    }
+
+    #[test]
+    fn scrollbar_relation_unbinds_before_presentation_components_exist() {
+        let mut world = World::new();
+        let area = world.spawn(MenuScroll).id();
+        let track = world.spawn(Scrolls { target: area }).id();
+        let child = world.spawn(ChildOf(track)).id();
+        world.flush();
+        assert_eq!(
+            world
+                .get::<ScrolledBy>(area)
+                .unwrap()
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![track]
+        );
+        assert!(world.get::<Scrollbar>(track).is_none());
+
+        world.entity_mut(track).remove::<Scrolls>();
+        world.flush();
+        assert!(world.get::<ScrolledBy>(area).is_none());
+        assert_eq!(world.get::<ChildOf>(child).unwrap().parent(), track);
+        assert!(world.get::<Scrollbar>(track).is_none());
     }
 
     // 只向无窗口 World 注入 UI 事件，验证真正的 Bevy Observer，不模拟桌面输入。
@@ -3795,13 +4363,60 @@ mod scroll_tests {
     }
 
     #[test]
+    fn unbound_or_ineligible_scrollbar_leaves_scroll_position_unchanged() {
+        let mut app = layout_app(UVec2::new(480, 400));
+        spawn_scrollbar_fixture(&mut app);
+        let (area, track, _) = scrollbar_entities(&mut app);
+        let decoration = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(track)))
+            .id();
+
+        let parent = app.world_mut().spawn(Node::default()).id();
+        let unbound = app
+            .world_mut()
+            .spawn((SettingsScrollbar::default(), ChildOf(parent)))
+            .id();
+        app.update();
+        assert!(app.world().get::<Scrolls>(unbound).is_none());
+        assert!(app.world().get::<Scrollbar>(unbound).is_none());
+        assert!(app.world().get::<Pickable>(decoration).is_none());
+
+        pointer_scroll(&mut app, track, MouseScrollUnit::Line, -1.0);
+        let position = |app: &App| app.world().get::<ScrollPosition>(area).unwrap().y;
+        assert_eq!(position(&app), 32.0);
+
+        app.world_mut().entity_mut(area).remove::<MenuScroll>();
+        app.update();
+        pointer_scroll(&mut app, track, MouseScrollUnit::Line, -1.0);
+        pointer_scroll(&mut app, area, MouseScrollUnit::Line, -1.0);
+        assert_eq!(position(&app), 32.0);
+
+        app.world_mut().entity_mut(area).insert(MenuScroll);
+        app.world_mut().entity_mut(track).remove::<Scrolls>();
+        pointer_scroll(&mut app, track, MouseScrollUnit::Line, -1.0);
+        assert_eq!(position(&app), 32.0);
+        pointer_scroll(&mut app, area, MouseScrollUnit::Line, -1.0);
+        assert_eq!(position(&app), 64.0);
+    }
+
+    #[test]
     fn settings_scrollbar_hides_clamps_and_clears_drag_when_layout_or_page_changes() {
         let mut app = layout_app(UVec2::new(480, 400));
         app.insert_resource(MenuState {
             page: MenuPage::Settings,
             ..default()
         });
-        spawn_scrollbar_fixture(&mut app);
+        app.edit_schedule(PostUpdate, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
+        let logs = capture_logs(|| spawn_scrollbar_fixture(&mut app));
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("reason=\"layout_overflow\"") && line.contains("visible=true")
+            }),
+            "{logs}"
+        );
         let (area, track, thumb) = scrollbar_entities(&mut app);
         pointer_scroll(&mut app, area, MouseScrollUnit::Line, -8.0);
         let hit = pointer_hit(&mut app);
@@ -3819,7 +4434,13 @@ mod scroll_tests {
             .single(world)
             .unwrap();
         world.get_mut::<Node>(content).unwrap().height = px(40);
-        app.update();
+        let logs = capture_logs(|| app.update());
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("reason=\"layout_overflow\"") && line.contains("visible=false")
+            }),
+            "{logs}"
+        );
         assert_eq!(
             *app.world().get::<Visibility>(track).unwrap(),
             Visibility::Hidden
@@ -3969,6 +4590,39 @@ mod slider_tests {
     }
 
     #[test]
+    fn collapsed_slider_has_no_sample_until_its_track_has_width() {
+        let (mut app, window, slider) = pointer_app(SettingKey::MasterVolume);
+        app.world_mut()
+            .get_mut::<ComputedNode>(slider)
+            .unwrap()
+            .size
+            .x = 24.0;
+        cursor(&mut app, window, Some(Vec2::new(200.0, 200.0)));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        pointer_press(app.world_mut(), slider, PointerButton::Primary);
+        app.update();
+        assert!(requests(&mut app).is_empty());
+
+        app.world_mut()
+            .get_mut::<ComputedNode>(slider)
+            .unwrap()
+            .size
+            .x = 220.0;
+        app.update();
+        assert_eq!(
+            requests(&mut app),
+            [UiAction::SetVolume(SettingKey::MasterVolume, 50)]
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.update();
+        assert_eq!(requests(&mut app), [UiAction::FinishVolumeEdit]);
+    }
+
+    #[test]
     fn pointer_drag_keeps_capture_outside_slider_and_finishes_once() {
         let (mut app, window, slider) = pointer_app(SettingKey::MasterVolume);
         cursor(&mut app, window, Some(Vec2::new(151.0, 200.0)));
@@ -4055,6 +4709,7 @@ mod slider_tests {
 
     #[test]
     fn destroyed_slider_or_window_finishes_existing_capture() {
+        assert!(World::new().try_query::<SliderPointerTarget>().is_none());
         for remove_window in [true, false] {
             let (mut app, window, slider) = pointer_app(SettingKey::MasterVolume);
             cursor(&mut app, window, Some(Vec2::new(200.0, 200.0)));
@@ -4071,6 +4726,8 @@ mod slider_tests {
                 .despawn(if remove_window { window } else { slider });
             app.update();
             assert_eq!(requests(&mut app), vec![UiAction::FinishVolumeEdit]);
+            let mut targets = app.world().try_query::<SliderPointerTarget>().unwrap();
+            assert_eq!(targets.get(app.world(), slider).is_ok(), remove_window);
             app.update();
             assert!(requests(&mut app).is_empty());
         }
@@ -4722,6 +5379,56 @@ mod widgets_tests {
             native_input(&mut app, window, position, PointerAction::Release(button));
             app.update();
         }
+    }
+
+    #[test]
+    fn leaving_menu_role_keeps_native_button_press_and_release() {
+        use super::super::{
+            pointer::{MenuButtonPointer, PrimaryPress},
+            style::{ButtonStyle, ButtonStyleReadOnly},
+        };
+        use bevy::picking::pointer::PointerAction;
+
+        let uninitialized = World::new();
+        assert!(uninitialized.try_query::<MenuButtonPointer>().is_none());
+        assert!(uninitialized.try_query::<ButtonStyle>().is_none());
+        assert!(uninitialized.try_query::<ButtonStyleReadOnly>().is_none());
+        let (mut app, window, button) = native_pointer_app(false);
+        let world = app.world();
+        let mut menu_hit = world.try_query::<MenuButtonPointer>().unwrap();
+        let mut menu_style = world.try_query::<ButtonStyleReadOnly>().unwrap();
+        assert!(menu_hit.get(world, button).is_ok());
+        assert!(menu_style.get(world, button).is_ok());
+        let position = world
+            .get::<UiGlobalTransform>(button)
+            .unwrap()
+            .affine()
+            .translation;
+
+        // 解除菜单角色后原生控件仍可使用，项目的命中和高亮查询应同时排除它。
+        app.world_mut().entity_mut(button).remove::<MenuButton>();
+        assert!(menu_hit.get(app.world(), button).is_err());
+        assert!(menu_style.get(app.world(), button).is_err());
+        native_input(
+            &mut app,
+            window,
+            position,
+            PointerAction::Press(PointerButton::Primary),
+        );
+        app.update();
+        assert!(app.world().entity(button).contains::<Pressed>());
+        assert!(!app.world().entity(button).contains::<PrimaryPress>());
+        assert!(native_requests(&mut app).is_empty());
+
+        native_input(
+            &mut app,
+            window,
+            position,
+            PointerAction::Release(PointerButton::Primary),
+        );
+        app.update();
+        assert!(!app.world().entity(button).contains::<Pressed>());
+        assert!(native_requests(&mut app).is_empty());
     }
 
     #[test]

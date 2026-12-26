@@ -11,6 +11,27 @@ mod clocks {
     };
 
     #[test]
+    fn state_lifecycle_runs_in_an_app_without_clock_resources() {
+        let mut app = App::new();
+        app.add_plugins((StatesPlugin, GameFlowPlugin));
+        app.update();
+        assert_eq!(
+            app.world().resource::<State<AppState>>().get(),
+            &AppState::MainMenu
+        );
+
+        for state in [AppState::Running, AppState::Paused, AppState::MainMenu] {
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(state);
+            app.update();
+            assert_eq!(app.world().resource::<State<AppState>>().get(), &state);
+        }
+        assert!(!app.world().contains_resource::<Time<Virtual>>());
+        assert!(!app.world().contains_resource::<Time<Physics>>());
+    }
+
+    #[test]
     fn pause_freezes_actual_physics_immediately_and_resume_does_not_catch_up() {
         // 使用真实 Avian 调度和单个几何刚体，直接检查每次 app.update 返回后的位姿。
         let mut app = App::new();

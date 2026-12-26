@@ -235,6 +235,52 @@ mod action_tests {
     }
 
     #[test]
+    fn action_observers_reject_invalid_routing_and_accept_a_repaired_binding() {
+        let (mut app, _, character, camera, controller) = super::pose_tests::test_app();
+        let world = app.world_mut();
+        let yaw = world.get::<FirstPersonCamera>(camera).unwrap().yaw;
+        let without_context = world
+            .spawn((ControlsCharacter { character }, ControlsCamera { camera }))
+            .id();
+        let without_character_role = world.spawn(CharacterIntent::default()).id();
+        world.entity_mut(controller).insert((
+            ControlsCharacter {
+                character: without_character_role,
+            },
+            ControlsCamera {
+                camera: without_character_role,
+            },
+        ));
+
+        // 事件抵达时，发送者可能缺少玩法身份，或关联已换到没有角色和相机组件的实体。
+        let dispatch_actions = |world: &mut World, context| {
+            world.trigger(fire::<MoveAction>(context, Vec2::X));
+            world.trigger(fire::<JumpAction>(context, true));
+            world.trigger(fire::<InteractAction>(context, true));
+            world.trigger(fire::<super::actions::LookAction>(context, Vec2::X));
+        };
+        dispatch_actions(world, without_context);
+        dispatch_actions(world, controller);
+        for entity in [character, without_character_role] {
+            let intent = world.get::<CharacterIntent>(entity).unwrap();
+            assert_eq!(intent.movement, Vec2::ZERO);
+            assert!(!intent.jump_pending);
+            assert!(!intent.interact_pending);
+        }
+        assert_eq!(world.get::<FirstPersonCamera>(camera).unwrap().yaw, yaw);
+
+        world
+            .entity_mut(controller)
+            .insert((ControlsCharacter { character }, ControlsCamera { camera }));
+        dispatch_actions(world, controller);
+        let intent = world.get::<CharacterIntent>(character).unwrap();
+        assert_eq!(intent.movement, Vec2::X);
+        assert!(intent.jump_pending);
+        assert!(intent.interact_pending);
+        assert_ne!(world.get::<FirstPersonCamera>(camera).unwrap().yaw, yaw);
+    }
+
+    #[test]
     fn movement_completion_and_cancellation_clear_only_their_character() {
         let mut app = App::new();
         let world = app.world_mut();
@@ -982,8 +1028,7 @@ mod pose_tests {
             }));
     }
 
-    #[cfg(feature = "inspector")]
-    fn inspector_keyboard(app: &mut App, window: Entity, key_code: KeyCode, state: ButtonState) {
+    fn keyboard_message(app: &mut App, window: Entity, key_code: KeyCode, state: ButtonState) {
         let text = match key_code {
             KeyCode::KeyW => "w",
             KeyCode::KeyE => "e",
@@ -1032,6 +1077,127 @@ mod pose_tests {
         //! F3 输入归属切换与窗口生命周期的无窗口回归。
 
         use super::*;
+
+        #[test]
+        fn capture_diagnostics_identify_input_loss_and_sample_mouse_motion_once() {
+            use bevy::{
+                ecs::schedule::SingleThreadedExecutor,
+                log::{tracing, tracing_subscriber},
+            };
+            use std::{fs, path::PathBuf};
+
+            let (mut app, window, character, camera, _) = test_app();
+            let run_on_test_thread = |schedule: &mut Schedule| {
+                schedule.set_executor(SingleThreadedExecutor::new());
+            };
+            app.edit_schedule(PreUpdate, run_on_test_thread)
+                .edit_schedule(RunFixedMainLoop, run_on_test_thread);
+            let visual = app
+                .world_mut()
+                .spawn((CharacterVisual, Visibility::Inherited, ChildOf(character)))
+                .id();
+            let directory = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+                .join("../../tmp/first-person-tests");
+            fs::create_dir_all(&directory).unwrap();
+            let log_path = directory.join(format!("{}.log", uuid::Uuid::new_v4()));
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(fs::File::create_new(&log_path).unwrap())
+                .finish();
+
+            // 多个零时长帧仍消费观察输入，诊断按时间采样。
+            tracing::subscriber::with_default(subscriber, || {
+                keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
+                mouse_motion(&mut app, Vec2::new(-4.0, 2.0));
+                app.update();
+                let yaw = app.world().get::<FirstPersonCamera>(camera).unwrap().yaw;
+                mouse_motion(&mut app, Vec2::new(-6.0, 3.0));
+                app.update();
+                assert!(app.world().get::<FirstPersonCamera>(camera).unwrap().yaw > yaw);
+                assert_eq!(
+                    app.world().get::<Visibility>(visual),
+                    Some(&Visibility::Hidden)
+                );
+
+                app.world_mut().write_message(WindowFocused {
+                    window,
+                    focused: false,
+                });
+                app.update();
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Released);
+                toggle_capture(&mut app, window);
+                assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+
+                app.insert_resource(State::new(AppState::Paused));
+                app.update();
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                app.world_mut().remove_resource::<State<AppState>>();
+                toggle_capture(&mut app, window);
+                assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+
+                app.world_mut().entity_mut(window).remove::<PrimaryWindow>();
+                app.update();
+                app.update();
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                app.world_mut().entity_mut(window).insert(PrimaryWindow);
+                toggle_capture(&mut app, window);
+                assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+
+                app.world_mut().entity_mut(camera).remove::<CameraTarget>();
+                app.update();
+                app.update();
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                assert_eq!(
+                    app.world().get::<Visibility>(visual),
+                    Some(&Visibility::Inherited)
+                );
+            });
+
+            let logs = fs::read_to_string(&log_path).unwrap();
+            fs::remove_file(log_path).unwrap();
+            let activity = "Gameplay input context activity changed";
+            for reason in [
+                "window_focus_lost",
+                "gameplay_input_resumed",
+                "menu_open",
+                "capture_inactive",
+            ] {
+                assert!(
+                    logs.lines()
+                        .any(|line| line.contains(activity) && line.contains(reason)),
+                    "Missing input activity reason {reason}: {logs}"
+                );
+            }
+            assert!(
+                logs.lines()
+                    .any(|line| line.contains("Character movement input changed")
+                        && line.contains("move_action")),
+                "{logs}"
+            );
+            assert_eq!(
+                logs.matches("Camera look angles changed").count(),
+                1,
+                "{logs}"
+            );
+            assert_eq!(
+                logs.matches("reason=\"window_unavailable\"").count(),
+                1,
+                "{logs}"
+            );
+            assert_eq!(
+                logs.matches("Camera target or controller unavailable")
+                    .count(),
+                1,
+                "{logs}"
+            );
+            assert_eq!(
+                logs.matches("Character visual visibility changed").count(),
+                2,
+                "{logs}"
+            );
+        }
 
         #[test]
         fn f3_toggles_capture() {
@@ -1103,7 +1269,7 @@ mod pose_tests {
                 .resource_mut::<TestInspectorUi>()
                 .text_edit_rect = None;
             set_cursor(&mut app, window, input_position);
-            inspector_keyboard(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
+            keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
             mouse_button(&mut app, window, ButtonState::Pressed);
             app.update();
             assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
@@ -1134,7 +1300,7 @@ mod pose_tests {
                     .egui_wants_keyboard_input()
             );
             mouse_button(&mut app, window, ButtonState::Released);
-            inspector_keyboard(&mut app, window, KeyCode::KeyW, ButtonState::Released);
+            keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Released);
             app.update();
             assert!(
                 !app.world_mut()
@@ -1170,7 +1336,7 @@ mod pose_tests {
             mouse_button(&mut app, window, ButtonState::Released);
             app.update();
             for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::KeyE] {
-                inspector_keyboard(&mut app, window, key, ButtonState::Pressed);
+                keyboard_message(&mut app, window, key, ButtonState::Pressed);
             }
             mouse_motion(&mut app, Vec2::new(50.0, 20.0));
             app.update();
@@ -1195,7 +1361,7 @@ mod pose_tests {
                     .pressed(KeyCode::KeyW)
             );
             for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::KeyE] {
-                inspector_keyboard(&mut app, window, key, ButtonState::Released);
+                keyboard_message(&mut app, window, key, ButtonState::Released);
             }
             app.update();
             // 点击空白处结束编辑焦点，为切换至游戏控制准备状态。
@@ -1213,7 +1379,7 @@ mod pose_tests {
                     .egui_wants_keyboard_input()
             );
             toggle_capture(&mut app, window);
-            inspector_keyboard(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
+            keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
             app.update();
             assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
             assert_eq!(
@@ -1269,6 +1435,136 @@ mod pose_tests {
             assert_ne!(
                 app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
                 yaw
+            );
+        }
+
+        #[test]
+        fn unavailable_primary_window_clears_movement_and_allows_recapture() {
+            for ambiguous in [false, true] {
+                let (mut app, window, character, camera, controller) = test_app();
+                keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
+                app.update();
+                let yaw = app.world().get::<FirstPersonCamera>(camera).unwrap().yaw;
+                let movement = |app: &App| {
+                    app.world()
+                        .get::<CharacterIntent>(character)
+                        .unwrap()
+                        .movement
+                };
+                assert_eq!(movement(&app), Vec2::Y);
+
+                let other_primary = if ambiguous {
+                    Some(
+                        app.world_mut()
+                            .spawn((Window::default(), CursorOptions::default(), PrimaryWindow))
+                            .id(),
+                    )
+                } else {
+                    app.world_mut().entity_mut(window).remove::<PrimaryWindow>();
+                    None
+                };
+                app.world_mut().write_message(WindowFocused {
+                    window,
+                    focused: false,
+                });
+                mouse_motion(&mut app, Vec2::X * 50.0);
+                app.update();
+
+                assert!(!app.world().get::<MouseLookState>(camera).unwrap().active);
+                assert!(
+                    !**app
+                        .world()
+                        .get::<ContextActivity<GameplayContext>>(controller)
+                        .unwrap()
+                );
+                assert_eq!(movement(&app), Vec2::ZERO);
+                assert!(
+                    app.world()
+                        .resource::<ButtonInput<KeyCode>>()
+                        .pressed(KeyCode::KeyW)
+                );
+                assert_eq!(
+                    app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
+                    yaw
+                );
+
+                if let Some(other) = other_primary {
+                    app.world_mut().despawn(other);
+                } else {
+                    app.world_mut().entity_mut(window).insert(PrimaryWindow);
+                }
+                keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Released);
+                // 窗口不可用期间的失焦消息不应阻止恢复后的首次显式捕获。
+                f3(&mut app, window, ButtonState::Pressed);
+                mouse_motion(&mut app, Vec2::X * 50.0);
+                app.update();
+                assert!(app.world().get::<MouseLookState>(camera).unwrap().active);
+                assert_eq!(
+                    app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
+                    yaw
+                );
+
+                f3(&mut app, window, ButtonState::Released);
+                keyboard_message(&mut app, window, KeyCode::KeyW, ButtonState::Pressed);
+                mouse_motion(&mut app, Vec2::X * 10.0);
+                app.update();
+                assert_eq!(movement(&app), Vec2::Y);
+                assert_ne!(
+                    app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
+                    yaw
+                );
+            }
+        }
+
+        #[test]
+        fn mismatched_controller_does_not_take_input_from_valid_camera_binding() {
+            let (mut app, window, _, camera, valid_controller) = test_app();
+            let other_character = app
+                .world_mut()
+                .spawn((Character, Transform::default(), Position(Vec3::ZERO)))
+                .id();
+            let mismatched_controller = app
+                .world_mut()
+                .spawn((
+                    GameplayContext,
+                    ContextActivity::<GameplayContext>::ACTIVE,
+                    ControlsCharacter {
+                        character: other_character,
+                    },
+                    ControlsCamera { camera },
+                ))
+                .id();
+            let yaw = app.world().get::<FirstPersonCamera>(camera).unwrap().yaw;
+
+            mouse_motion(&mut app, Vec2::X * 10.0);
+            app.update();
+
+            assert!(
+                !**app
+                    .world()
+                    .get::<ContextActivity<GameplayContext>>(mismatched_controller)
+                    .unwrap()
+            );
+            assert!(
+                **app
+                    .world()
+                    .get::<ContextActivity<GameplayContext>>(valid_controller)
+                    .unwrap()
+            );
+            assert_eq!(
+                app.world().get::<CursorOptions>(window).unwrap().grab_mode,
+                CursorGrabMode::Locked
+            );
+            assert_ne!(
+                app.world().get::<FirstPersonCamera>(camera).unwrap().yaw,
+                yaw
+            );
+            assert_eq!(
+                app.world()
+                    .get::<Transform>(other_character)
+                    .unwrap()
+                    .rotation,
+                Quat::IDENTITY
             );
         }
 

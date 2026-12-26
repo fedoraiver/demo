@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -134,16 +134,7 @@ pub(super) fn create_session_file(directory: &Path) -> io::Result<SessionLogGuar
         timestamp.as_secs(),
         timestamp.subsec_nanos()
     ));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|err| {
-            io::Error::new(
-                err.kind(),
-                format!("Failed to create session log {}: {err}", path.display()),
-            )
-        })?;
+    let file = open_new_log(&path)?;
     let file_worker =
         LogWorker::spawn(Box::new(file), path.display().to_string(), "demo-log-file")?;
     let console_worker = LogWorker::spawn(
@@ -163,6 +154,20 @@ pub(super) fn create_session_file(directory: &Path) -> io::Result<SessionLogGuar
         console_worker,
         session_id,
     })
+}
+
+/// 创建会话文件时保留同名历史文件，路径冲突随启动错误返回。
+pub(super) fn open_new_log(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|err| {
+            io::Error::new(
+                err.kind(),
+                format!("Failed to create session log {}: {err}", path.display()),
+            )
+        })
 }
 
 /// 文件队列和供会话诊断使用的路径。

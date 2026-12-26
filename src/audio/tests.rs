@@ -5,11 +5,42 @@ use super::{
     playback::{LoadedSound, Voice},
 };
 use crate::settings::GameSettings;
-use bevy::{app::TaskPoolPlugin, scene::ScenePlugin};
+use bevy::{
+    app::TaskPoolPlugin,
+    ecs::schedule::SingleThreadedExecutor,
+    log::{tracing, tracing_subscriber, tracing_subscriber::fmt::MakeWriter},
+    scene::ScenePlugin,
+};
 use bevy_seedling::{
     firewheel::SymphoniumAudioF32,
     prelude::{AudioSample, SamplePlayer, SamplerPool, Volume, VolumeNode},
 };
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Default)]
+struct AudioLog {
+    bytes: Arc<Mutex<Vec<u8>>>,
+}
+
+impl<'a> MakeWriter<'a> for AudioLog {
+    type Writer = <Mutex<Vec<u8>> as MakeWriter<'a>>::Writer;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.bytes.as_ref().make_writer()
+    }
+}
+
+impl AudioLog {
+    fn dispatch(&self) -> tracing::Dispatch {
+        tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(self.clone())
+                .finish(),
+        )
+    }
+}
 
 #[test]
 fn shipped_manifest_maps_all_cues_once() {
@@ -100,6 +131,41 @@ fn registered_events_reject_missing_and_looped_mappings() {
         assert_eq!(
             Manifest::parse(&invalid.to_string()).err().as_deref(),
             Some("Invalid one-shot event mapping: menu_hover")
+        );
+    }
+}
+
+#[test]
+fn manifest_rejects_unsupported_schema_and_invalid_asset_policies() {
+    use serde_json::{Value, json};
+
+    let shipped: Value = serde_json::from_str(MANIFEST).unwrap();
+    let mut unsupported = shipped.clone();
+    unsupported["schema_version"] = json!(2);
+    assert_eq!(
+        Manifest::parse(&unsupported.to_string()).err().as_deref(),
+        Some("Unsupported audio manifest schema")
+    );
+
+    // 非法配置不能随其他有效素材一起进入声音库。
+    for (field, invalid) in [
+        ("/assets/0/id", shipped["assets"][1]["id"].clone()),
+        ("/assets/0/path", json!("audio/ui/../menu_cancel.ogg")),
+        ("/assets/0/path", json!("audio/ui/menu_cancel.mp3")),
+        ("/assets/0/playback/volume", json!(-0.01)),
+        ("/assets/0/playback/volume", json!(1.01)),
+        ("/assets/0/playback/cooldown_seconds", json!(-0.01)),
+        ("/assets/0/playback/cooldown_seconds", json!(10.01)),
+        ("/assets/0/playback/max_instances", json!(0)),
+        ("/assets/0/playback/max_instances", json!(MAX_VOICES + 1)),
+    ] {
+        let mut invalid_manifest = shipped.clone();
+        *invalid_manifest.pointer_mut(field).unwrap() = invalid;
+        let asset_id = invalid_manifest["assets"][0]["id"].as_str().unwrap();
+        assert_eq!(
+            Manifest::parse(&invalid_manifest.to_string()).err(),
+            Some(format!("Invalid audio asset policy: {asset_id}")),
+            "{field}"
         );
     }
 }
@@ -239,7 +305,7 @@ fn queued_requests_obey_limits_without_audio_device() {
     assert_eq!(voice_count(&mut app), MAX_VOICES);
 }
 
-fn queued_test_app() -> App {
+fn playback_test_app() -> App {
     let mut app = App::new();
     // BSN 装配依赖资产与场景服务；保留手动真实时间，不安装设备、窗口或渲染插件。
     app.add_plugins((
@@ -248,7 +314,7 @@ fn queued_test_app() -> App {
         ScenePlugin,
     ))
     .init_resource::<Time<Real>>()
-    .init_resource::<Assets<AudioSample>>()
+    .init_asset::<AudioSample>()
     .init_resource::<GameSettings>()
     .init_resource::<AudioMix>()
     .init_resource::<AudioPreview>()
@@ -261,6 +327,11 @@ fn queued_test_app() -> App {
         (sync_audio_mix, sync_pool_volume, play_requests).chain(),
     );
     register_exit(&mut app);
+    app
+}
+
+fn queued_test_app() -> App {
+    let mut app = playback_test_app();
     let manifest = Manifest::parse(MANIFEST).unwrap();
     for cue in SoundCue::ALL {
         let asset = manifest
@@ -283,6 +354,162 @@ fn queued_test_app() -> App {
         );
     }
     app
+}
+
+#[test]
+fn malformed_manifest_stops_preload_and_reports_the_parse_failure() {
+    let mut app = playback_test_app();
+    let logs = AudioLog::default();
+    tracing::dispatcher::with_default(&logs.dispatch(), || {
+        app.world_mut()
+            .resource_scope(|world, bank: Mut<SoundBank>| {
+                playback::preload_manifest(
+                    r#"{"schema_version":1,"assets":"invalid"}"#,
+                    world.resource::<AssetServer>(),
+                    bank,
+                );
+            });
+    });
+    assert!(app.world().resource::<SoundBank>().sounds.is_empty());
+    let bytes = logs.bytes.lock().unwrap();
+    let logged = std::str::from_utf8(&bytes).unwrap();
+    assert!(logged.contains("Audio pipeline disabled"), "{logged}");
+    assert!(logged.contains("load_audio_manifest"), "{logged}");
+    assert!(logged.contains("expected a sequence"), "{logged}");
+}
+
+#[test]
+fn startup_preloads_menu_cues_for_headless_playback() {
+    use bevy::asset::LoadState;
+    use bevy_seedling::sample::{AudioLoaderConfig, SampleLoader};
+    use std::{
+        num::NonZeroU32,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        ScenePlugin,
+        GameAudioPlugin,
+    ))
+    .init_resource::<GameSettings>();
+    // 注册实际采样加载器，提供采样率即可解码，无需初始化输出流。
+    let sample_rate = SampleRate::new(NonZeroU32::new(44_100).unwrap());
+    app.register_asset_loader(SampleLoader::new(sample_rate, AudioLoaderConfig::default()));
+    let use_test_thread = |schedule: &mut Schedule| {
+        schedule.set_executor(SingleThreadedExecutor::new());
+    };
+    app.edit_schedule(Startup, use_test_thread)
+        .edit_schedule(Update, use_test_thread);
+    app.finish();
+    app.cleanup();
+
+    let logs = AudioLog::default();
+    let dispatch = logs.dispatch();
+    // 运行插件注册的启动、加载和播放调度，跳过 CPAL 打开设备的 PostStartup。
+    app.world_mut().run_schedule(PreStartup);
+    tracing::dispatcher::with_default(&dispatch, || {
+        app.world_mut().run_schedule(Startup);
+    });
+    assert!(!app.world().contains_resource::<SampleRate>());
+
+    let missing_path = format!("audio/ui/missing-test-{}.ogg", uuid::Uuid::new_v4());
+    let missing = app
+        .world()
+        .resource::<AssetServer>()
+        .load::<AudioSample>(missing_path.clone());
+
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let handles: Vec<_> = manifest
+        .assets
+        .iter()
+        .filter(|asset| asset.cues().next().is_some())
+        .map(|asset| {
+            app.world()
+                .resource::<AssetServer>()
+                .get_handle::<AudioSample>(asset.path.clone())
+                .unwrap_or_else(|| panic!("Startup did not request {}", asset.path))
+        })
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let server = app.world().resource::<AssetServer>();
+        let missing_failed = matches!(
+            server.get_load_state(missing.id()),
+            Some(LoadState::Failed(_))
+        );
+        if missing_failed && handles.iter().all(|handle| server.is_loaded(handle.id())) {
+            break;
+        }
+        for handle in &handles {
+            if let Some(LoadState::Failed(error)) = server.get_load_state(handle.id()) {
+                panic!("Menu audio sample {handle:?} failed to load: {error}");
+            }
+        }
+        assert!(Instant::now() < deadline, "Menu audio samples did not load");
+        thread::sleep(Duration::from_millis(1));
+        app.world_mut().run_schedule(PreUpdate);
+    }
+
+    let source = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<GameSettings>()
+        .audio
+        .master_volume = 0;
+    app.world_mut()
+        .write_message(SoundRequest::new(SoundCue::MenuConfirm, source));
+    tracing::dispatcher::with_default(&dispatch, || {
+        app.world_mut().run_schedule(Update);
+    });
+    assert_eq!(voice_count(&mut app), 0);
+
+    app.world_mut().resource_mut::<AudioPreview>().settings = Some(AudioSettings::default());
+    for cue in SoundCue::ALL {
+        app.world_mut()
+            .write_message(SoundRequest::new(cue, source));
+    }
+    tracing::dispatcher::with_default(&dispatch, || {
+        app.world_mut().run_schedule(Update);
+    });
+
+    let logs = logs.bytes.lock().unwrap();
+    let logs = std::str::from_utf8(&logs).unwrap();
+    for marker in [
+        "Audio pipeline initialized",
+        "reason=\"muted\"",
+        "reason=\"applied_settings\"",
+        "reason=\"settings_preview\"",
+        "reason=\"accepted_sound_request\"",
+    ] {
+        assert!(logs.contains(marker), "Missing {marker}: {logs}");
+    }
+    assert!(
+        logs.lines().any(|line| {
+            line.contains("demo::audio")
+                && line.contains("Audio asset failed to load")
+                && line.contains(&missing_path)
+        }),
+        "{logs}"
+    );
+
+    let world = app.world_mut();
+    let mut voices = world.query::<(&Voice, &SamplePlayer)>();
+    assert_eq!(voices.iter(world).count(), SoundCue::ALL.len());
+    let server = world.resource::<AssetServer>();
+    for asset in &manifest.assets {
+        for cue in asset.cues() {
+            let (_, player) = voices
+                .iter(world)
+                .find(|(voice, _)| voice.cue == cue)
+                .unwrap();
+            let sample_path = server.get_path(player.sample.id()).unwrap();
+            assert_eq!(sample_path.path(), std::path::Path::new(&asset.path));
+            assert!((f64::from(player.volume.amp()) - asset.playback.volume).abs() < 1e-6);
+        }
+    }
 }
 
 #[test]
@@ -356,6 +583,50 @@ fn unloaded_menu_cue_is_discarded_instead_of_replayed_after_loading() {
         .write_message(SoundRequest::new(SoundCue::MenuConfirm, source));
     app.update();
     assert_eq!(voice_count(&mut app), 1);
+}
+
+#[test]
+fn unmapped_and_silent_assets_do_not_block_other_requests_or_replay() {
+    let mut app = queued_test_app();
+    let source = app.world_mut().spawn_empty().id();
+    let (unmapped, original_volume) = {
+        let mut bank = app.world_mut().resource_mut::<SoundBank>();
+        let unmapped = bank.sounds.remove(&SoundCue::MenuHover).unwrap();
+        let silent = bank.sounds.get_mut(&SoundCue::MenuCancel).unwrap();
+        let original_volume = std::mem::replace(&mut silent.policy.volume, 0.0);
+        (unmapped, original_volume)
+    };
+    for cue in SoundCue::ALL {
+        app.world_mut()
+            .write_message(SoundRequest::new(cue, source));
+    }
+    app.update();
+    let world = app.world_mut();
+    let mut voices = world.query::<&Voice>();
+    assert_eq!(voices.single(world).unwrap().cue, SoundCue::MenuConfirm);
+
+    let mut bank = world.resource_mut::<SoundBank>();
+    bank.sounds.insert(SoundCue::MenuHover, unmapped);
+    bank.sounds
+        .get_mut(&SoundCue::MenuCancel)
+        .unwrap()
+        .policy
+        .volume = original_volume;
+    app.update();
+    assert_eq!(voice_count(&mut app), 1);
+
+    for cue in [SoundCue::MenuHover, SoundCue::MenuCancel] {
+        app.world_mut()
+            .write_message(SoundRequest::new(cue, source));
+    }
+    app.update();
+    let world = app.world_mut();
+    for cue in SoundCue::ALL {
+        assert_eq!(
+            voices.iter(world).filter(|voice| voice.cue == cue).count(),
+            1
+        );
+    }
 }
 
 #[test]
@@ -571,13 +842,24 @@ fn unavailable_output_keeps_core_running_without_a_device() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), SeedlingCorePlugin))
         .add_systems(PostStartup, unavailable)
+        .edit_schedule(PostStartup, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        })
         .add_systems(Last, must_wait_for_output.in_set(SeedlingSystems::Acquire));
     configure_output_lifecycle(&mut app);
     app.finish();
     app.cleanup();
-    app.update();
+    let logs = AudioLog::default();
+    tracing::dispatcher::with_default(&logs.dispatch(), || app.update());
     app.update();
     assert!(!app.world().contains_resource::<SampleRate>());
+    let bytes = logs.bytes.lock().unwrap();
+    let logged = std::str::from_utf8(&bytes).unwrap();
+    assert!(logged.contains("audio_device_unavailable"), "{logged}");
+    assert!(
+        logged.contains("Audio output unavailable; game continues"),
+        "{logged}"
+    );
 }
 
 #[test]

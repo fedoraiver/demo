@@ -62,7 +62,7 @@ Agent 可阅读代码、检查格式和编译，并执行最小 `App` / `World` 
 
 ## 本地 Rust 源码覆盖率
 
-使用插桩报告定位普通游戏的无窗口 Rust 测试执行到的代码。覆盖率对应当前平台的 `demo` 库测试配置。Windows 下从仓库根目录打开一个临时 PowerShell 会话。若缺少 LLVM 工具，先执行 `rustup component add llvm-tools`，使用 [仓库固定工具链](../../rust-toolchain.toml) 中的版本。[Rust 插桩覆盖率](https://doc.rust-lang.org/rustc/instrument-coverage.html)
+使用插桩报告定位普通游戏的无窗口 Rust 测试执行到的代码。覆盖率对应当前平台启用 `bevy/dynamic_linking` 的 `demo` 库测试配置。Windows 下从仓库根目录打开一个临时 PowerShell 会话。若缺少 LLVM 工具，先执行 `rustup component add llvm-tools`，使用 [仓库固定工具链](../../rust-toolchain.toml) 中的版本。[Rust 插桩覆盖率](https://doc.rust-lang.org/rustc/instrument-coverage.html)
 
 ```powershell
 $coverageRoot = (Get-Location).Path
@@ -71,18 +71,30 @@ $env:CARGO_TARGET_DIR = Join-Path $coverageRoot 'tmp/coverage/target'
 $env:LLVM_PROFILE_FILE = Join-Path $coverageRun 'demo-%p.profraw'
 $env:BEVY_ASSET_ROOT = $coverageRoot
 
-$coverageMessages = cargo rustc --locked -p demo --lib --profile test -j 2 --message-format=json -- -C instrument-coverage
+$coverageMessages = cargo rustc --locked -p demo --lib --profile test --features bevy/dynamic_linking -j 2 --message-format=json -- -C instrument-coverage
 if ($LASTEXITCODE -ne 0) { throw 'Failed to build the instrumented library tests.' }
-$coverageTest = $coverageMessages | ConvertFrom-Json |
-    Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq 'demo' -and $_.executable } |
+$coverageArtifacts = $coverageMessages | ConvertFrom-Json | Where-Object { $_.reason -eq 'compiler-artifact' }
+$coverageTest = $coverageArtifacts |
+    Where-Object { $_.profile.test -and $_.target.name -eq 'demo' -and $_.executable } |
     Select-Object -ExpandProperty executable
 if (@($coverageTest).Count -ne 1) { throw 'Expected one demo library test executable.' }
 
-Push-Location apps/game
+$coverageBevyDll = $coverageArtifacts |
+    Where-Object { $_.target.name -eq 'bevy_dylib' } |
+    Select-Object -ExpandProperty filenames |
+    Where-Object { $_ -like '*.dll' } |
+    Select-Object -First 1
+if (-not $coverageBevyDll) { throw 'Expected a Bevy dynamic library.' }
+$coverageOriginalPath = $env:PATH
+$coverageLibraryPaths = @((Split-Path -Parent $coverageBevyDll), (rustc --print target-libdir))
+$env:CARGO_MANIFEST_DIR = Join-Path $coverageRoot 'apps/game'
+Push-Location -LiteralPath $env:CARGO_MANIFEST_DIR
 try {
+    $env:PATH = ($coverageLibraryPaths + $coverageOriginalPath) -join [IO.Path]::PathSeparator
     & $coverageTest --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'The library tests failed.' }
 } finally {
+    $env:PATH = $coverageOriginalPath
     Pop-Location
 }
 

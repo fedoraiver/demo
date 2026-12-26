@@ -73,8 +73,8 @@ pub(super) fn path_hits(
 }
 
 /// 显式改姿态必须拦住轻微新穿入，不能复用默认 CCD 允许整块物体厚度的推进门槛。
-struct CarryPathDispatcher {
-    initial_plane: Option<ExistingContactPlane>,
+pub(super) struct CarryPathDispatcher {
+    pub(super) initial_plane: Option<ExistingContactPlane>,
 }
 
 /// 复合地面会逐片分派，保留真实起点的接触平面，让相邻共面片共享同一支撑接触。

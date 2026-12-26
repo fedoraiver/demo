@@ -48,9 +48,20 @@ fn bevy_settings_load_and_save_game_configuration() {
             apply_draft(&draft, settings.reborrow(), &mut commands)
         };
 
+    let output = WarningOutput::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_max_level(Level::INFO)
+        .with_writer(output.clone())
+        .finish();
+    let dispatch = tracing::Dispatch::new(subscriber);
+
     app.world_mut().clear_trackers();
     assert_eq!(
-        app.world_mut().run_system_once_with(apply_fps, 59).unwrap(),
+        tracing::dispatcher::with_default(&dispatch, || {
+            app.world_mut().run_system_once_with(apply_fps, 59).unwrap()
+        }),
         Err(DraftValidationError::FrameRate)
     );
     assert!(!app.world().resource_ref::<GameSettings>().is_changed());
@@ -62,7 +73,8 @@ fn bevy_settings_load_and_save_game_configuration() {
 
     let mut params = SystemState::<(ResMut<GameSettings>, Commands)>::new(app.world_mut());
     let (settings, commands) = params.get_mut(app.world_mut()).unwrap();
-    apply_fps(In(120), settings, commands).unwrap();
+    tracing::dispatcher::with_default(&dispatch, || apply_fps(In(120), settings, commands))
+        .unwrap();
     assert_eq!(app.world().resource::<GameSettings>().max_fps.get(), 120);
     assert!(!file.exists());
 
@@ -73,6 +85,26 @@ fn bevy_settings_load_and_save_game_configuration() {
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(directory).unwrap();
     assert_eq!(saved_fps, 120);
+
+    let output = output.bytes.lock().unwrap();
+    let logs = std::str::from_utf8(&output).unwrap();
+    assert!(
+        logs.lines().any(|line| {
+            line.contains("WARN")
+                && line.contains("demo::settings")
+                && line.contains("Settings input validation failed")
+                && line.contains("invalid_settings_input")
+                && line.contains("max_fps must be at least 60")
+        }),
+        "{logs}"
+    );
+    let applied: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains("Game settings applied"))
+        .collect();
+    assert_eq!(applied.len(), 1, "{logs}");
+    assert!(applied[0].contains("max_fps_before=60"), "{logs}");
+    assert!(applied[0].contains("max_fps_after=120"), "{logs}");
 }
 
 // 使用与 SettingsPlugin 相同的类型注册和字段反序列化入口，测试数据留在内存。
@@ -112,6 +144,98 @@ fn reflected_settings_preserve_scalar_fps_and_default_missing_fields() {
     for fps in [60, u32::MAX] {
         assert_eq!(deserialize_field::<FpsLimit>(&types, json!(fps)).get(), fps);
     }
+}
+
+#[test]
+fn dynamic_settings_round_trip_preserves_all_group_fields() {
+    use bevy::reflect::{FromReflect, structs::DynamicStruct};
+
+    let settings = GameSettings {
+        max_fps: FpsLimit::new(144).unwrap(),
+        camera: CameraSettings {
+            mouse_sensitivity: 0.0037407,
+            invert_y: true,
+        },
+        audio: AudioSettings {
+            master_volume: 73,
+            ui_volume: 0,
+        },
+    };
+    let dynamic = settings.to_dynamic_struct().unwrap();
+    assert_eq!(GameSettings::from_reflect(&dynamic).unwrap(), settings);
+
+    let mut applied = GameSettings::default();
+    applied.try_apply(&dynamic).unwrap();
+    assert_eq!(applied, settings);
+
+    let mut partial = DynamicStruct::default();
+    partial.insert("audio", settings.audio);
+    assert_eq!(
+        GameSettings::from_reflect(&partial).unwrap(),
+        GameSettings {
+            audio: settings.audio,
+            ..default()
+        }
+    );
+    let incomplete_field = DynamicStruct::default();
+    assert!(AudioSettings::from_reflect(&incomplete_field).is_none());
+    assert!(CameraSettings::from_reflect(&incomplete_field).is_none());
+}
+
+#[test]
+fn reflected_settings_can_replace_typed_fields_and_reject_a_mismatched_value() {
+    use bevy::{ecs::reflect::ReflectComponent, reflect::ReflectMut};
+
+    let types = settings_types();
+    let component = types
+        .get(TypeId::of::<GameSettings>())
+        .unwrap()
+        .data::<ReflectComponent>()
+        .unwrap();
+    let mut world = World::new();
+    world.init_resource::<GameSettings>();
+    let entity = world.resource_entity::<GameSettings>().unwrap();
+    let updated = GameSettings {
+        max_fps: FpsLimit::new(144).unwrap(),
+        camera: CameraSettings {
+            mouse_sensitivity: 0.0037407,
+            invert_y: true,
+        },
+        audio: AudioSettings {
+            master_volume: 72,
+            ui_volume: 31,
+        },
+    };
+    {
+        let mut reflected = component.reflect_mut(world.entity_mut(entity)).unwrap();
+        let ReflectMut::Struct(group) = reflected.reflect_mut() else {
+            panic!("Game settings should reflect as a struct");
+        };
+        let replacements: [(&str, Box<dyn Reflect>); 3] = [
+            ("max_fps", Box::new(updated.max_fps)),
+            ("camera", Box::new(updated.camera)),
+            ("audio", Box::new(updated.audio)),
+        ];
+        for (name, value) in replacements {
+            let field = group.field_mut(name).unwrap().try_as_reflect_mut().unwrap();
+            field.set(value).unwrap();
+        }
+        // TOML 中的帧率可用整数表示，反射替换仍须经过受校验的 FpsLimit 类型。
+        let fps = group
+            .field_mut("max_fps")
+            .unwrap()
+            .try_as_reflect_mut()
+            .unwrap();
+        assert!(fps.set(Box::new(59_u32)).is_err());
+    }
+    assert_eq!(*world.resource::<GameSettings>(), updated);
+
+    component
+        .reflect_mut(world.entity_mut(entity))
+        .unwrap()
+        .set(Box::new(GameSettings::default()))
+        .unwrap();
+    assert_eq!(*world.resource::<GameSettings>(), GameSettings::default());
 }
 
 #[derive(Clone, Default)]
@@ -218,13 +342,34 @@ fn warning_number(line: &str, field_prefix: &str) -> Option<f64> {
 
 #[test]
 fn invalid_drafts_are_rejected_instead_of_applying_defaults() {
-    for (draft, error) in [
+    let invalid_saved = GameSettings {
+        camera: CameraSettings {
+            mouse_sensitivity: MIN_MOUSE_SENSITIVITY * 0.9,
+            ..default()
+        },
+        ..default()
+    };
+    for (draft, error, message) in [
+        (
+            SettingsDraft {
+                mouse_sensitivity_text: "10.01".into(),
+                ..default()
+            },
+            DraftValidationError::SensitivityText,
+            "Mouse sensitivity multiplier",
+        ),
+        (
+            SettingsDraft::from_settings(&invalid_saved),
+            DraftValidationError::StoredSensitivity,
+            "camera mouse_sensitivity",
+        ),
         (
             SettingsDraft {
                 max_fps: 59,
                 ..default()
             },
             DraftValidationError::FrameRate,
+            "max_fps must be at least 60",
         ),
         (
             SettingsDraft {
@@ -235,6 +380,7 @@ fn invalid_drafts_are_rejected_instead_of_applying_defaults() {
                 ..default()
             },
             DraftValidationError::AudioVolume,
+            "audio volume must be between 0 and 100",
         ),
         (
             SettingsDraft {
@@ -245,9 +391,12 @@ fn invalid_drafts_are_rejected_instead_of_applying_defaults() {
                 ..default()
             },
             DraftValidationError::AudioVolume,
+            "audio volume must be between 0 and 100",
         ),
     ] {
-        assert_eq!(draft.to_settings(), Err(error));
+        let actual = draft.to_settings().unwrap_err();
+        assert_eq!(actual, error);
+        assert!(actual.to_string().contains(message), "{actual}");
     }
 }
 
@@ -262,6 +411,8 @@ fn draft_preserves_unedited_sensitivity_precision_while_other_fields_change() {
         ..default()
     };
     let mut draft = SettingsDraft::from_settings(&custom);
+    draft.adjust(SettingKey::FrameRate, 0);
+    assert_eq!(draft.max_fps, 75);
     assert_eq!(draft.mouse_sensitivity_text, "4.99");
     assert_eq!(draft.to_settings().unwrap(), custom);
     let unchanged_text = draft.mouse_sensitivity_text.clone();
@@ -420,25 +571,49 @@ mod frame_pacing {
 
     #[test]
     fn changing_render_limit_takes_effect_within_update_and_preserves_fixed_timestep() {
+        use bevy::ecs::schedule::SingleThreadedExecutor;
+
         let mut app = test_app();
         app.insert_resource(Time::<Fixed>::from_hz(60.0))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 20,
-            )));
-        app.update();
+            )))
+            .edit_schedule(RunFixedMainLoop, |schedule| {
+                schedule.set_executor(SingleThreadedExecutor::new());
+            });
+        let output = WarningOutput::default();
+        let dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(output.clone())
+                .finish(),
+        );
+        tracing::dispatcher::with_default(&dispatch, || app.update());
         let timestep = app.world().resource::<Time<Fixed>>().timestep();
 
         // 模拟菜单在 PreUpdate 应用配置，确认插件在同一帧读取新的间隔。
         app.add_systems(PreUpdate, |mut settings: ResMut<GameSettings>| {
             settings.max_fps = FpsLimit::new(120).unwrap();
         });
-        app.update();
+        tracing::dispatcher::with_default(&dispatch, || app.update());
         assert_eq!(frametime_limit(&app), Duration::from_nanos(8_333_334));
 
         let fixed = app.world().resource::<Time<Fixed>>();
         assert_eq!(fixed.timestep(), timestep);
         assert!((1.0 / fixed.timestep().as_secs_f64() - 60.0).abs() < 0.001);
         assert!(fixed.elapsed() >= timestep);
+
+        let output = output.bytes.lock().unwrap();
+        let logs = std::str::from_utf8(&output).unwrap();
+        assert!(
+            logs.lines().any(|line| {
+                line.contains("Frame rate limit applied")
+                    && line.contains("settings_changed")
+                    && line.contains("max_fps_before=Some(60)")
+                    && line.contains("max_fps_after=120")
+            }),
+            "{logs}"
+        );
     }
 }
 

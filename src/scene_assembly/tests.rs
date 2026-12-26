@@ -1,16 +1,17 @@
 //! 直接检查灰盒几何、物理身体、真实动作绑定与会话清理，不安装窗口或渲染器。
 
-use std::time::Duration;
+use std::{fs, path::PathBuf, time::Duration};
 
 use avian3d::prelude::{CollisionLayers, LinearVelocity, Position};
 use bevy::{
     asset::AssetPlugin,
     camera::primitives::Aabb,
-    ecs::relationship::Relationship,
+    ecs::{relationship::Relationship, schedule::SingleThreadedExecutor},
     input::{
         ButtonState, InputPlugin,
         keyboard::{Key, KeyboardInput},
     },
+    log::{tracing, tracing_subscriber},
     mesh::VertexAttributeValues,
     scene::ScenePlugin,
     state::app::StatesPlugin,
@@ -109,7 +110,44 @@ fn startup_spawns_complete_geometry_bodies_and_controller() {
     let mut config = app.world_mut().resource_mut::<PrototypeConfig>();
     config.ground_y = 2.0;
     config.item_half_height = CUBE_HALF_HEIGHT_M;
-    app.update();
+    let directory = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../tmp/scene-assembly-tests");
+    fs::create_dir_all(&directory).unwrap();
+    let log_path = directory.join(format!("{}.log", uuid::Uuid::new_v4()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(fs::File::create_new(&log_path).unwrap())
+        .finish();
+    app.edit_schedule(Startup, |schedule| {
+        // 局部订阅者只在测试线程接收装配日志。
+        schedule.set_executor(SingleThreadedExecutor::new());
+    });
+    tracing::subscriber::with_default(subscriber, || app.update());
+    let logs = fs::read_to_string(&log_path).unwrap();
+    fs::remove_file(log_path).unwrap();
+    let cubes: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains("Greybox cube spawned"))
+        .collect();
+    assert_eq!(cubes.len(), 3, "{logs}");
+    assert!(
+        cubes
+            .iter()
+            .all(|line| line.contains("size=0.8") && line.contains("session_started")),
+        "{logs}"
+    );
+    assert!(
+        logs.lines()
+            .any(|line| line.contains("Greybox session spawned") && line.contains("ground_y=2")),
+        "{logs}"
+    );
+    assert!(
+        logs.lines().any(
+            |line| line.contains("Keyboard controller spawned") && line.contains("player_id=1")
+        ),
+        "{logs}"
+    );
     let world = app.world_mut();
     let config = world.resource::<PrototypeConfig>().clone();
     let (character, character_pose, body, _) = world

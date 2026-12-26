@@ -63,19 +63,11 @@ API 行为以对应版本的官方文档为准，示例必须匹配项目版本�
 
 ### 开发构建
 
-日常开发使用 `cargo bevy-build` 构建、`cargo bevy-run` 启动，两个别名都启用 Bevy 动态链接。首次使用前，在用户级 `~/.cargo/config.toml` 中配置以下别名。已有 `[alias]` 表时，将缺少的条目加入该表。
-
-```toml
-[alias]
-bevy-build = ["build", "--features", "bevy/dynamic_linking"]
-bevy-run = ["run", "--features", "bevy/dynamic_linking"]
-```
-
-在仓库根目录按需执行。运行命令会先构建所需的目标，启动时由 Cargo 设置动态库搜索路径。
+开发构建通过 `bevy/dynamic_linking` 启用 Bevy 动态链接。在仓库根目录按需执行。运行命令会先构建所需的目标，启动时由 Cargo 设置动态库搜索路径。
 
 ```powershell
-cargo bevy-build --locked
-cargo bevy-run --locked
+cargo build --locked --features bevy/dynamic_linking
+cargo run --locked --features bevy/dynamic_linking
 ```
 
 工作区默认构建普通游戏。Windows 输出程序为 `target/debug/demo.exe`。开发构建保留调试信息，但优化可能使单步调试跳行或令部分变量不可查看。首次构建依赖耗时较长，后续构建可以复用缓存。[世界检查器](../README.md#运行) · [应用验收](testing/README.md#自动化启动准备)
